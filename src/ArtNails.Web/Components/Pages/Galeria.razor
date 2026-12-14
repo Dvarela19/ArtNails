@@ -1,0 +1,51 @@
+@page "/galeria"
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+
+<PageTitle>Galería</PageTitle>
+
+<section class="hero py-5">
+    <div class="container text-center">
+        <div class="eyebrow text-primary text-uppercase small fw-semibold">Nuestros trabajos</div>
+        <h1>Galería</h1>
+    </div>
+</section>
+
+<section class="section pt-4">
+    <div class="container">
+        @if (fotos.Count == 0)
+        {
+            <div class="card-soft p-5 text-center text-muted">
+                <i class="bi bi-images fs-1"></i>
+                <p class="mb-0 mt-2">Aún no hay fotos publicadas.</p>
+            </div>
+        }
+        else
+        {
+            <div class="galeria-grid">
+                @foreach (var f in fotos)
+                {
+                    <figure>
+                        <img src="@f.Archivo" alt="@(f.Titulo ?? "Trabajo de uñas")" loading="lazy" />
+                        @if (!string.IsNullOrWhiteSpace(f.Titulo) || !string.IsNullOrWhiteSpace(f.Descripcion))
+                        {
+                            <figcaption>
+                                <strong>@f.Titulo</strong>
+                                <div class="text-muted small">@f.Descripcion</div>
+                            </figcaption>
+                        }
+                    </figure>
+                }
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    private List<FotoGaleria> fotos = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        fotos = await db.Fotos.AsNoTracking().OrderBy(f => f.Orden).ThenByDescending(f => f.CreadaEn).ToListAsync();
+    }
+}

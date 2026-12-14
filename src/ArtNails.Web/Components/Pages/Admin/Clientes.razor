@@ -1,0 +1,164 @@
+@page "/admin/clientes"
+@attribute [Authorize(Policy = "Admin")]
+@implements IAsyncDisposable
+@using Microsoft.AspNetCore.Identity
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject UserManager<ApplicationUser> UserManager
+
+<PageTitle>Clientes · Panel</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+    <h1 class="h3 mb-0">Clientes <span class="text-muted fs-6">(@total)</span></h1>
+    <input class="form-control" style="max-width:320px" placeholder="Buscar por nombre, correo o teléfono" @bind="texto" @bind:event="oninput" @bind:after="Refrescar" />
+</div>
+
+<Aviso @bind-Resultado="aviso" />
+
+@if (editando is not null)
+{
+    <div class="card-soft p-4 mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h2 class="h5 mb-0">@editando.Correo</h2>
+            <button class="btn-close" @onclick="() => editando = null" aria-label="Cerrar"></button>
+        </div>
+        <div class="row g-2">
+            <div class="col-md-4"><label class="form-label small">Nombre</label><input class="form-control" @bind="editando.Nombre" /></div>
+            <div class="col-md-4"><label class="form-label small">Apellidos</label><input class="form-control" @bind="editando.Apellidos" /></div>
+            <div class="col-md-4"><label class="form-label small">Teléfono</label><input class="form-control" @bind="editando.Telefono" /></div>
+        </div>
+        <button class="btn btn-primary btn-sm mt-3" @onclick="GuardarDatos">Guardar datos</button>
+
+        <hr />
+        <h3 class="h6">Restablecer contraseña</h3>
+        <p class="small text-muted mb-2">Útil cuando el cliente olvidó su clave y el correo no está configurado. Comunícale la nueva contraseña en persona o por teléfono.</p>
+        <div class="d-flex gap-2" style="max-width:480px">
+            <input type="text" class="form-control form-control-sm" autocomplete="off" placeholder="Nueva contraseña (mín. 8)" @bind="nuevaClave" />
+            <button class="btn btn-sm btn-outline-primary text-nowrap" @onclick="RestablecerClave">Establecer</button>
+        </div>
+    </div>
+}
+
+<div class="card-soft p-3">
+    <div class="table-responsive">
+        <QuickGrid Items="consulta" Pagination="paginacion" Class="quickgrid">
+            <PropertyColumn Title="Nombre" Property="c => c.NombreCompleto" Sortable="true" IsDefaultSortColumn="true" />
+            <TemplateColumn Title="Correo">@MostrarCorreo(context.Correo)</TemplateColumn>
+            <PropertyColumn Title="Teléfono" Property="c => c.Telefono" />
+            <PropertyColumn Title="Citas" Property="c => c.Citas" Sortable="true" />
+            <PropertyColumn Title="Última cita" Property="c => c.Ultima" Format="dd/MM/yyyy" Sortable="true" />
+            <PropertyColumn Title="Registro" Property="c => c.CreadoEn" Format="dd/MM/yyyy" Sortable="true" />
+            <TemplateColumn>
+                <div class="d-flex gap-1 justify-content-end">
+                    <a class="btn btn-sm btn-outline-secondary" href="admin/citas?cliente=@context.Id" title="Ver citas"><i class="bi bi-calendar3"></i></a>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => Editar(context)" title="Editar"><i class="bi bi-pencil"></i></button>
+                </div>
+            </TemplateColumn>
+        </QuickGrid>
+    </div>
+    <Paginator State="paginacion" />
+</div>
+
+@code {
+    public sealed class ClienteFila
+    {
+        public string Id { get; set; } = "";
+        public string NombreCompleto { get; set; } = "";
+        public string Nombre { get; set; } = "";
+        public string Apellidos { get; set; } = "";
+        public string? Correo { get; set; }
+        public string? Telefono { get; set; }
+        public int Citas { get; set; }
+        public DateTime? Ultima { get; set; }
+        public DateTime CreadoEn { get; set; }
+    }
+
+    private ApplicationDbContext? db;
+    private IQueryable<ClienteFila>? consulta;
+    private PaginationState paginacion = new() { ItemsPerPage = 25 };
+    private string? texto;
+    private int total;
+    private string? rolClienteId;
+    private ClienteFila? editando;
+    private string? nuevaClave;
+    private Resultado? aviso;
+
+    protected override async Task OnInitializedAsync()
+    {
+        db = await DbFactory.CreateDbContextAsync();
+        rolClienteId = await db.Roles.Where(r => r.Name == Roles.Cliente).Select(r => r.Id).FirstOrDefaultAsync();
+        await Refrescar();
+    }
+
+    private IQueryable<ClienteFila> Construir(ApplicationDbContext ctx)
+    {
+        var q = ctx.Users.AsNoTracking().Where(u => ctx.UserRoles.Any(ur => ur.UserId == u.Id && ur.RoleId == rolClienteId));
+        if (!string.IsNullOrWhiteSpace(texto))
+        {
+            var t = texto.Trim();
+            q = q.Where(u => u.Nombre.Contains(t) || u.Apellidos.Contains(t) || u.Email!.Contains(t) || u.PhoneNumber!.Contains(t));
+        }
+        return q.Select(u => new ClienteFila
+        {
+            Id = u.Id,
+            NombreCompleto = u.Nombre + " " + u.Apellidos,
+            Nombre = u.Nombre,
+            Apellidos = u.Apellidos,
+            Correo = u.Email,
+            Telefono = u.PhoneNumber,
+            Citas = ctx.Citas.Count(c => c.ClienteId == u.Id && c.Estado != EstadoCita.Cancelada),
+            Ultima = ctx.Citas.Where(c => c.ClienteId == u.Id && c.Estado != EstadoCita.Cancelada).Max(c => (DateTime?)c.Inicio),
+            CreadoEn = u.CreadoEn,
+        });
+    }
+
+    private async Task Refrescar()
+    {
+        if (db is null) return;
+        consulta = Construir(db);
+        await using (var ctx = await DbFactory.CreateDbContextAsync())
+            total = await Construir(ctx).CountAsync();
+        await paginacion.SetCurrentPageIndexAsync(0);
+    }
+
+    private void Editar(ClienteFila c)
+    {
+        editando = new ClienteFila { Id = c.Id, Nombre = c.Nombre, Apellidos = c.Apellidos, Correo = c.Correo, Telefono = c.Telefono };
+        nuevaClave = null;
+    }
+
+    private async Task GuardarDatos()
+    {
+        var usuario = await UserManager.FindByIdAsync(editando!.Id);
+        if (usuario is null) return;
+        usuario.Nombre = editando.Nombre.Trim();
+        usuario.Apellidos = editando.Apellidos.Trim();
+        usuario.PhoneNumber = editando.Telefono?.Trim();
+        var r = await UserManager.UpdateAsync(usuario);
+        aviso = r.Succeeded ? Resultado.Exito("Datos actualizados.") : Resultado.Error("No se pudo guardar.");
+        await Refrescar();
+    }
+
+    private async Task RestablecerClave()
+    {
+        if (string.IsNullOrWhiteSpace(nuevaClave) || nuevaClave.Length < 8)
+        {
+            aviso = Resultado.Error("La contraseña debe tener al menos 8 caracteres.");
+            return;
+        }
+        var usuario = await UserManager.FindByIdAsync(editando!.Id);
+        if (usuario is null) return;
+        var token = await UserManager.GeneratePasswordResetTokenAsync(usuario);
+        var r = await UserManager.ResetPasswordAsync(usuario, token, nuevaClave);
+        if (r.Succeeded) await UserManager.SetLockoutEndDateAsync(usuario, null);
+        aviso = r.Succeeded ? Resultado.Exito("Contraseña actualizada.") : Resultado.Error(string.Join(" ", r.Errors.Select(e => e.Description)));
+        nuevaClave = null;
+    }
+
+    private static string MostrarCorreo(string? correo) =>
+        correo is null || correo.EndsWith("@sin-correo.local") ? "—" : correo;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (db is not null) await db.DisposeAsync();
+    }
+}

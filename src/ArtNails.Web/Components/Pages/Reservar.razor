@@ -1,0 +1,392 @@
+@page "/reservar"
+@using System.Security.Claims
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject ReservasService Reservas
+@inject NavigationManager Nav
+
+<PageTitle>Reservar cita</PageTitle>
+
+<section class="section pt-5">
+    <div class="container" style="max-width: 960px">
+        <h1 class="mb-1">Reserva tu cita</h1>
+        <p class="text-muted mb-4">Elige servicio, especialista y la hora que prefieras.</p>
+
+        @if (reservaHecha is not null)
+        {
+            <div class="card-soft p-5 text-center">
+                <i class="bi bi-check-circle-fill display-4 text-success"></i>
+                <h2 class="h3 mt-3">¡Cita reservada!</h2>
+                <p class="lead mb-1">@servicio?.Nombre</p>
+                <p class="mb-4">@Formato.FechaLarga(reservaHecha.Value) a las <strong>@Formato.Hora(reservaHecha.Value)</strong></p>
+                <div class="d-flex justify-content-center gap-2 flex-wrap">
+                    <a class="btn btn-primary" href="mis-citas">Ver mis citas</a>
+                    <button class="btn btn-outline-primary" @onclick="NuevaReserva">Reservar otra</button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="pasos">
+                @for (var i = 1; i <= 4; i++)
+                {
+                    var n = i;
+                    <div class="paso @(paso == n ? "activo" : paso > n ? "hecho" : "")">
+                        <span class="num"><span>@(paso > n ? "✓" : n.ToString())</span></span>@Titulos[n - 1]
+                    </div>
+                }
+            </div>
+
+            @switch (paso)
+            {
+                case 1:
+                    @foreach (var cat in categorias)
+                    {
+                        <h2 class="h5 mt-4 mb-3">@cat.Nombre</h2>
+                        <div class="row g-2">
+                            @foreach (var s in cat.Servicios)
+                            {
+                                <div class="col-md-6">
+                                    <button class="opcion @(servicio?.Id == s.Id ? "seleccionada" : "")" @onclick="() => ElegirServicio(s)">
+                                        <div class="d-flex justify-content-between">
+                                            <span class="fw-semibold">@s.Nombre</span>
+                                            <span class="text-primary fw-semibold">@Formato.Precio(s.Precio, negocio.Moneda)</span>
+                                        </div>
+                                        <div class="small text-muted"><i class="bi bi-clock me-1"></i>@Formato.Duracion(s.DuracionMinutos)</div>
+                                    </button>
+                                </div>
+                            }
+                        </div>
+                    }
+                    break;
+
+                case 2:
+                    <div class="row g-3">
+                        <div class="col-sm-6 col-lg-4">
+                            <button class="opcion text-center h-100" @onclick="() => ElegirEmpleada(null)">
+                                <div class="avatar mb-2"><i class="bi bi-shuffle"></i></div>
+                                <div class="fw-semibold">Sin preferencia</div>
+                                <div class="small text-muted">Te asignamos a quien tenga disponible</div>
+                            </button>
+                        </div>
+                        @foreach (var e in empleadasDelServicio)
+                        {
+                            <div class="col-sm-6 col-lg-4">
+                                <button class="opcion text-center h-100 @(empleadaId == e.Id ? "seleccionada" : "")" @onclick="() => ElegirEmpleada(e.Id)">
+                                    @if (string.IsNullOrEmpty(e.Foto))
+                                    {
+                                        <div class="avatar mb-2">@Formato.Iniciales(e.Nombre)</div>
+                                    }
+                                    else
+                                    {
+                                        <img class="avatar mb-2" src="@e.Foto" alt="@e.Nombre" />
+                                    }
+                                    <div class="fw-semibold">@e.Nombre</div>
+                                    <div class="small text-muted">@e.Descripcion</div>
+                                </button>
+                            </div>
+                        }
+                    </div>
+                    @if (empleadasDelServicio.Count == 0)
+                    {
+                        <div class="alert alert-warning mt-3">Por ahora nadie ofrece este servicio. Elige otro, por favor.</div>
+                    }
+                    <button class="btn btn-link mt-3 px-0" @onclick="() => paso = 1"><i class="bi bi-arrow-left"></i> Cambiar servicio</button>
+                    break;
+
+                case 3:
+                    <div class="card-soft p-4">
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                            <h2 class="h5 mb-0">Elige el día</h2>
+                            <label class="small text-muted d-flex align-items-center gap-2">
+                                Otra fecha:
+                                <input type="date" class="form-control form-control-sm" style="width:auto"
+                                       min="@hoy.ToString("yyyy-MM-dd")" max="@hoy.AddDays(negocio.DiasMaximosReserva).ToString("yyyy-MM-dd")"
+                                       value="@fecha.ToString("yyyy-MM-dd")" @onchange="CambiarFechaInput" />
+                            </label>
+                        </div>
+                        <div class="dias mb-4">
+                            @foreach (var d in diasVisibles)
+                            {
+                                var dia = d;
+                                <button class="dia @(dia == fecha ? "seleccionada" : "")" @onclick="() => ElegirFecha(dia)">
+                                    <div class="dsem">@dia.ToString("ddd")</div>
+                                    <div class="dnum">@dia.Day</div>
+                                    <div class="dmes">@dia.ToString("MMM")</div>
+                                </button>
+                            }
+                        </div>
+
+                        <h2 class="h5 mb-3">Horas disponibles · <span class="text-muted fw-normal">@Formato.FechaLarga(fecha)</span></h2>
+                        @if (cargandoHoras)
+                        {
+                            <div class="text-muted py-3"><div class="spinner-border spinner-border-sm me-2"></div>Buscando horas libres…</div>
+                        }
+                        else if (horas.Count == 0)
+                        {
+                            <div class="text-muted py-3"><i class="bi bi-calendar-x me-2"></i>No hay horas disponibles este día. Prueba con otra fecha.</div>
+                        }
+                        else
+                        {
+                            <div class="horas">
+                                @foreach (var h in horas)
+                                {
+                                    var hd = h;
+                                    <button class="hora @(hora == hd.Inicio ? "seleccionada" : "")" @onclick="() => ElegirHora(hd.Inicio)">@Formato.Hora(hd.Inicio)</button>
+                                }
+                            </div>
+                        }
+                    </div>
+                    <button class="btn btn-link mt-3 px-0" @onclick="() => paso = 2"><i class="bi bi-arrow-left"></i> Cambiar especialista</button>
+                    break;
+
+                case 4:
+                    <div class="row g-4">
+                        <div class="col-lg-7">
+                            <div class="card-soft p-4">
+                                <h2 class="h5 mb-3">Resumen de tu cita</h2>
+                                <dl class="row resumen mb-0">
+                                    <dt class="col-5">Servicio</dt><dd class="col-7">@servicio!.Nombre</dd>
+                                    <dt class="col-5">Especialista</dt><dd class="col-7">@NombreEmpleada</dd>
+                                    <dt class="col-5">Fecha</dt><dd class="col-7">@Formato.FechaLarga(hora!.Value)</dd>
+                                    <dt class="col-5">Hora</dt><dd class="col-7">@Formato.Hora(hora!.Value) – @Formato.Hora(hora!.Value.AddMinutes(servicio.DuracionMinutos))</dd>
+                                    <dt class="col-5">Precio</dt><dd class="col-7 fw-semibold text-primary">@Formato.Precio(servicio.Precio, negocio.Moneda)</dd>
+                                </dl>
+                                <label class="form-label mt-3" for="notas">Notas para el salón (opcional)</label>
+                                <textarea id="notas" class="form-control" rows="2" maxlength="500" placeholder="Ej.: diseño que te gustaría, alergias…" @bind="notas"></textarea>
+                            </div>
+                        </div>
+                        <div class="col-lg-5">
+                            <div class="card-soft p-4">
+                                @if (!string.IsNullOrEmpty(error))
+                                {
+                                    <div class="alert alert-danger">@error</div>
+                                }
+                                @if (usuarioId is null)
+                                {
+                                    <p class="mb-3">Para confirmar necesitas iniciar sesión o crear tu cuenta (es gratis y rápido).</p>
+                                    <a class="btn btn-primary w-100 mb-2" href="@UrlCuenta("Account/Login")">Iniciar sesión y confirmar</a>
+                                    <a class="btn btn-outline-primary w-100" href="@UrlCuenta("Account/Register")">Crear cuenta</a>
+                                }
+                                else
+                                {
+                                    <p class="small text-muted">Podrás cancelar desde “Mis citas” hasta @negocio.HorasMinimasCancelacion h antes.</p>
+                                    <button class="btn btn-primary btn-lg w-100" disabled="@guardando" @onclick="Confirmar">
+                                        @if (guardando)
+                                        {
+                                            <span class="spinner-border spinner-border-sm me-2"></span>
+                                        }
+                                        Confirmar reserva
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                    <button class="btn btn-link mt-3 px-0" @onclick="() => paso = 3"><i class="bi bi-arrow-left"></i> Cambiar fecha u hora</button>
+                    break;
+            }
+        }
+    </div>
+</section>
+
+@code {
+    private static readonly string[] Titulos = ["Servicio", "Especialista", "Fecha y hora", "Confirmar"];
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    [SupplyParameterFromQuery(Name = "servicio")] private int? QServicio { get; set; }
+    [SupplyParameterFromQuery(Name = "empleada")] private int? QEmpleada { get; set; }
+    [SupplyParameterFromQuery(Name = "fecha")] private string? QFecha { get; set; }
+    [SupplyParameterFromQuery(Name = "hora")] private string? QHora { get; set; }
+
+    private Negocio negocio = new();
+    private List<Categoria> categorias = [];
+    private List<Empleada> empleadas = [];
+    private List<Empleada> empleadasDelServicio = [];
+    private List<DateOnly> diasVisibles = [];
+    private List<HoraDisponible> horas = [];
+
+    private int paso = 1;
+    private Servicio? servicio;
+    private int? empleadaId;
+    private DateOnly hoy;
+    private DateOnly fecha;
+    private DateTime? hora;
+    private string? notas;
+    private string? usuarioId;
+    private string? error;
+    private bool cargandoHoras;
+    private bool guardando;
+    private DateTime? reservaHecha;
+
+    private string NombreEmpleada
+    {
+        get
+        {
+            if (empleadaId is int id) return empleadas.FirstOrDefault(e => e.Id == id)?.Nombre ?? "";
+            var libres = horas.FirstOrDefault(h => h.Inicio == hora)?.EmpleadaIds ?? [];
+            return libres.Count == 1 ? $"{empleadas.First(e => e.Id == libres[0]).Nombre} (asignada)" : "Sin preferencia (te asignamos al confirmar)";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        hoy = DateOnly.FromDateTime(Reservas.Ahora);
+        fecha = hoy;
+
+        if (AuthState is not null)
+        {
+            var user = (await AuthState).User;
+            usuarioId = user.Identity?.IsAuthenticated == true ? user.FindFirstValue(ClaimTypes.NameIdentifier) : null;
+        }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        negocio = await ReservasService.ObtenerNegocioAsync(db);
+        categorias = await db.Categorias.AsNoTracking()
+            .Where(c => c.Activa)
+            .OrderBy(c => c.Orden).ThenBy(c => c.Nombre)
+            .Include(c => c.Servicios.Where(s => s.Activo && s.Empleadas.Any(e => e.Activa)).OrderBy(s => s.Orden))
+            .ToListAsync();
+        categorias.RemoveAll(c => c.Servicios.Count == 0);
+        empleadas = await db.Empleadas.AsNoTracking().Where(e => e.Activa)
+            .Include(e => e.Servicios).OrderBy(e => e.Orden).ThenBy(e => e.Nombre).ToListAsync();
+
+        diasVisibles = [.. Enumerable.Range(0, Math.Min(14, negocio.DiasMaximosReserva + 1)).Select(i => hoy.AddDays(i))];
+
+        await AplicarSeleccionDeUrlAsync();
+    }
+
+    /// <summary>Restaura la selección que viene en la URL (por ejemplo, al volver de iniciar sesión).</summary>
+    private async Task AplicarSeleccionDeUrlAsync()
+    {
+        if (QServicio is int sid && categorias.SelectMany(c => c.Servicios).FirstOrDefault(s => s.Id == sid) is { } s)
+        {
+            ElegirServicioSinAvanzar(s);
+            paso = 2;
+        }
+        else if (QEmpleada is int eid && eid > 0)
+        {
+            // Llegó desde "Reservar con X" en la portada: filtrar servicios de esa empleada.
+            var ids = empleadas.FirstOrDefault(e => e.Id == eid)?.Servicios.Select(x => x.Id).ToHashSet();
+            if (ids is not null)
+            {
+                foreach (var c in categorias) c.Servicios.RemoveAll(x => !ids.Contains(x.Id));
+                categorias.RemoveAll(c => c.Servicios.Count == 0);
+            }
+            return;
+        }
+        else return;
+
+        if (QEmpleada is int e2)
+        {
+            empleadaId = e2 > 0 && empleadasDelServicio.Any(x => x.Id == e2) ? e2 : null;
+            paso = 3;
+            if (DateOnly.TryParse(QFecha, out var f) && f >= hoy) fecha = f;
+            await CargarHorasAsync();
+
+            if (TimeOnly.TryParse(QHora, out var h) && horas.Any(x => x.Inicio == fecha.ToDateTime(h)))
+            {
+                hora = fecha.ToDateTime(h);
+                paso = 4;
+            }
+        }
+    }
+
+    private void ElegirServicioSinAvanzar(Servicio s)
+    {
+        servicio = s;
+        empleadasDelServicio = [.. empleadas.Where(e => e.Servicios.Any(x => x.Id == s.Id))];
+        if (empleadaId is int id && empleadasDelServicio.All(e => e.Id != id)) empleadaId = null;
+        hora = null;
+    }
+
+    private async Task ElegirServicio(Servicio s)
+    {
+        ElegirServicioSinAvanzar(s);
+        if (QEmpleada is int eid && eid > 0 && empleadasDelServicio.Any(e => e.Id == eid))
+        {
+            await ElegirEmpleada(eid);
+            return;
+        }
+        paso = 2;
+    }
+
+    private async Task ElegirEmpleada(int? id)
+    {
+        empleadaId = id;
+        hora = null;
+        paso = 3;
+        await CargarHorasAsync();
+    }
+
+    private async Task ElegirFecha(DateOnly d)
+    {
+        fecha = d;
+        hora = null;
+        await CargarHorasAsync();
+    }
+
+    private async Task CambiarFechaInput(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParse(e.Value?.ToString(), out var d) && d >= hoy && d <= hoy.AddDays(negocio.DiasMaximosReserva))
+        {
+            if (!diasVisibles.Contains(d)) diasVisibles = [.. Enumerable.Range(0, 14).Select(i => d.AddDays(i - 3)).Where(x => x >= hoy)];
+            await ElegirFecha(d);
+        }
+    }
+
+    private void ElegirHora(DateTime h)
+    {
+        hora = h;
+        error = null;
+        paso = 4;
+    }
+
+    private async Task CargarHorasAsync()
+    {
+        if (servicio is null) return;
+        cargandoHoras = true;
+        StateHasChanged();
+        horas = await Reservas.HorasDisponiblesAsync(servicio.Id, empleadaId, fecha);
+        cargandoHoras = false;
+    }
+
+    private async Task Confirmar()
+    {
+        if (usuarioId is null || servicio is null || hora is null) return;
+        guardando = true;
+        error = null;
+        var r = await Reservas.ReservarAsync(usuarioId, servicio.Id, empleadaId, hora.Value, notas);
+        guardando = false;
+        if (r.Ok)
+        {
+            reservaHecha = hora;
+        }
+        else
+        {
+            error = r.Mensaje;
+            await CargarHorasAsync();
+        }
+    }
+
+    private void NuevaReserva()
+    {
+        reservaHecha = null;
+        servicio = null;
+        hora = null;
+        notas = null;
+        paso = 1;
+        Nav.NavigateTo("reservar", replace: true);
+    }
+
+    private string UrlCuenta(string pagina)
+    {
+        var retorno = Nav.GetUriWithQueryParameters(Nav.ToAbsoluteUri("reservar").AbsoluteUri, new Dictionary<string, object?>
+        {
+            ["servicio"] = servicio?.Id,
+            ["empleada"] = empleadaId ?? 0,
+            ["fecha"] = fecha.ToString("yyyy-MM-dd"),
+            ["hora"] = hora?.ToString("HH:mm"),
+        });
+        return Nav.GetUriWithQueryParameters(pagina, new Dictionary<string, object?> { ["ReturnUrl"] = Nav.ToBaseRelativePath(retorno) });
+    }
+}

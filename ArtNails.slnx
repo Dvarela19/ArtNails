@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ArtNails.Web/ArtNails.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ArtNails.Tests/ArtNails.Tests.csproj" />
+  </Folder>
+</Solution>

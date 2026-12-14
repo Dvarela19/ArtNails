@@ -1,0 +1,94 @@
+@page "/admin/configuracion"
+@attribute [Authorize(Policy = "Admin")]
+@using Microsoft.Extensions.Options
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject IOptions<OpcionesCorreo> OpcionesCorreo
+
+<PageTitle>Configuración · Panel</PageTitle>
+
+<h1 class="h3 mb-4">Configuración del negocio</h1>
+<Aviso @bind-Resultado="aviso" />
+
+@if (negocio is not null)
+{
+    <EditForm Model="negocio" OnValidSubmit="Guardar">
+        <DataAnnotationsValidator />
+        <div class="row g-4">
+            <div class="col-lg-7">
+                <div class="card-soft p-4 h-100">
+                    <h2 class="h5 mb-3">Datos del salón</h2>
+                    <div class="row g-3">
+                        <div class="col-md-8"><label class="form-label small">Nombre del negocio</label><InputText class="form-control" @bind-Value="negocio.Nombre" /><ValidationMessage For="() => negocio.Nombre" /></div>
+                        <div class="col-md-4"><label class="form-label small">Símbolo de moneda</label><InputText class="form-control" @bind-Value="negocio.Moneda" placeholder="₡, $, €" /><ValidationMessage For="() => negocio.Moneda" /></div>
+                        <div class="col-12"><label class="form-label small">Eslogan</label><InputText class="form-control" @bind-Value="negocio.Eslogan" /></div>
+                        <div class="col-md-6"><label class="form-label small">Teléfono</label><InputText class="form-control" @bind-Value="negocio.Telefono" /></div>
+                        <div class="col-md-6"><label class="form-label small">WhatsApp (con código de país)</label><InputText class="form-control" @bind-Value="negocio.WhatsApp" placeholder="+506 8888 8888" /></div>
+                        <div class="col-md-6"><label class="form-label small">Correo</label><InputText class="form-control" @bind-Value="negocio.Email" /><ValidationMessage For="() => negocio.Email" /></div>
+                        <div class="col-md-6"><label class="form-label small">Instagram</label><InputText class="form-control" @bind-Value="negocio.Instagram" placeholder="@@artnails" /></div>
+                        <div class="col-12"><label class="form-label small">Dirección</label><InputText class="form-control" @bind-Value="negocio.Direccion" /></div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-5">
+                <div class="card-soft p-4 mb-4">
+                    <h2 class="h5 mb-3">Reglas de reserva</h2>
+                    <div class="mb-3">
+                        <label class="form-label small">Intervalo entre horas ofrecidas (minutos)</label>
+                        <InputNumber class="form-control" @bind-Value="negocio.IntervaloMinutos" />
+                        <div class="form-text">Con 15 se ofrecen 10:00, 10:15, 10:30…</div>
+                        <ValidationMessage For="() => negocio.IntervaloMinutos" />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small">Anticipación mínima para reservar (minutos)</label>
+                        <InputNumber class="form-control" @bind-Value="negocio.AnticipacionMinimaMinutos" />
+                        <ValidationMessage For="() => negocio.AnticipacionMinimaMinutos" />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small">Días hacia adelante que se puede reservar</label>
+                        <InputNumber class="form-control" @bind-Value="negocio.DiasMaximosReserva" />
+                        <ValidationMessage For="() => negocio.DiasMaximosReserva" />
+                    </div>
+                    <div>
+                        <label class="form-label small">Horas mínimas para que el cliente cancele</label>
+                        <InputNumber class="form-control" @bind-Value="negocio.HorasMinimasCancelacion" />
+                        <ValidationMessage For="() => negocio.HorasMinimasCancelacion" />
+                    </div>
+                </div>
+                <div class="card-soft p-4">
+                    <h2 class="h5 mb-2">Correo saliente</h2>
+                    @if (OpcionesCorreo.Value.Configurado)
+                    {
+                        <p class="mb-0"><i class="bi bi-check-circle text-success me-1"></i>Configurado (@OpcionesCorreo.Value.Remitente).</p>
+                    }
+                    else
+                    {
+                        <p class="small mb-0"><i class="bi bi-exclamation-circle text-warning me-1"></i>No configurado: los clientes no recibirán el enlace de “olvidé mi contraseña”. Configura la sección <code>Correo</code> en <code>appsettings.json</code>. Mientras tanto puedes restablecer claves desde <a href="admin/clientes">Clientes</a>.</p>
+                    }
+                </div>
+            </div>
+        </div>
+        <div class="mt-4">
+            <button type="submit" class="btn btn-primary">Guardar configuración</button>
+        </div>
+    </EditForm>
+}
+
+@code {
+    private Negocio? negocio;
+    private Resultado? aviso;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        negocio = await db.Negocio.AsNoTracking().OrderBy(n => n.Id).FirstOrDefaultAsync() ?? new Negocio();
+    }
+
+    private async Task Guardar()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (negocio!.Id == 0) db.Negocio.Add(negocio);
+        else db.Negocio.Update(negocio);
+        await db.SaveChangesAsync();
+        aviso = Resultado.Exito("Configuración guardada. Recarga el sitio para ver los cambios en el encabezado.");
+    }
+}

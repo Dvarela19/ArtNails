@@ -1,0 +1,146 @@
+@page "/mis-citas"
+@attribute [Authorize]
+@using System.Security.Claims
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject ReservasService Reservas
+
+<PageTitle>Mis citas</PageTitle>
+
+<section class="section pt-5">
+    <div class="container" style="max-width: 900px">
+        <div class="d-flex justify-content-between align-items-end flex-wrap gap-2 mb-4">
+            <div>
+                <h1 class="mb-1">Mis citas</h1>
+                <p class="text-muted mb-0">Hola @nombre, aquí tienes tus reservas.</p>
+            </div>
+            <a href="reservar" class="btn btn-primary"><i class="bi bi-calendar-plus me-1"></i>Nueva reserva</a>
+        </div>
+
+        @if (mensaje is not null)
+        {
+            <div class="alert @(mensaje.Ok ? "alert-success" : "alert-danger") alert-dismissible">
+                @mensaje.Mensaje
+                <button type="button" class="btn-close" @onclick="() => mensaje = null" aria-label="Cerrar"></button>
+            </div>
+        }
+
+        <h2 class="h5 mb-3">Próximas</h2>
+        @if (proximas.Count == 0)
+        {
+            <div class="card-soft p-4 text-center text-muted mb-5">
+                <i class="bi bi-calendar-heart fs-2"></i>
+                <p class="mb-0 mt-2">No tienes citas próximas.</p>
+            </div>
+        }
+        else
+        {
+            <div class="mb-5">
+                @foreach (var c in proximas)
+                {
+                    <div class="card-soft p-4 mb-3">
+                        <div class="d-flex justify-content-between flex-wrap gap-3">
+                            <div>
+                                <div class="text-primary fw-semibold">@Formato.FechaLarga(c.Inicio) · @Formato.Hora(c.Inicio)</div>
+                                <div class="fs-5 fw-semibold">@c.Servicio?.Nombre</div>
+                                <div class="text-muted small">Con @c.Empleada?.Nombre · @Formato.Duracion((int)(c.Fin - c.Inicio).TotalMinutes) · @Formato.Precio(c.Precio, negocio.Moneda)</div>
+                                @if (!string.IsNullOrWhiteSpace(c.Notas))
+                                {
+                                    <div class="small mt-1"><i class="bi bi-chat-left-text me-1"></i>@c.Notas</div>
+                                }
+                            </div>
+                            <div class="align-self-center">
+                                @if (confirmandoId == c.Id)
+                                {
+                                    <span class="small me-2">¿Cancelar esta cita?</span>
+                                    <button class="btn btn-sm btn-danger" @onclick="() => Cancelar(c.Id)">Sí, cancelar</button>
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => confirmandoId = null">No</button>
+                                }
+                                else if (PuedeCancelar(c))
+                                {
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => confirmandoId = c.Id">Cancelar cita</button>
+                                }
+                                else
+                                {
+                                    <span class="small text-muted">Para cambios, llama al salón@(string.IsNullOrEmpty(negocio.Telefono) ? "" : $": {negocio.Telefono}")</span>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
+        <h2 class="h5 mb-3">Historial</h2>
+        @if (historial.Count == 0)
+        {
+            <p class="text-muted">Todavía no hay citas anteriores.</p>
+        }
+        else
+        {
+            <div class="card-soft p-2">
+                <div class="table-responsive">
+                    <table class="table table-soft mb-0">
+                        <thead><tr><th>Fecha</th><th>Servicio</th><th>Especialista</th><th>Estado</th></tr></thead>
+                        <tbody>
+                            @foreach (var c in historial)
+                            {
+                                <tr>
+                                    <td>@Formato.FechaCorta(c.Inicio) @Formato.Hora(c.Inicio)</td>
+                                    <td>@c.Servicio?.Nombre</td>
+                                    <td>@c.Empleada?.Nombre</td>
+                                    <td><span class="estado estado-@c.Estado">@Formato.NombreEstado(c.Estado)</span></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private Negocio negocio = new();
+    private string? usuarioId;
+    private string? nombre;
+    private List<Cita> proximas = [];
+    private List<Cita> historial = [];
+    private int? confirmandoId;
+    private Resultado? mensaje;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthState).User;
+        usuarioId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        negocio = await ReservasService.ObtenerNegocioAsync(db);
+        nombre = await db.Users.Where(u => u.Id == usuarioId).Select(u => u.Nombre).FirstOrDefaultAsync();
+
+        var ahora = Reservas.Ahora;
+        var citas = await db.Citas.AsNoTracking()
+            .Where(c => c.ClienteId == usuarioId)
+            .Include(c => c.Servicio).Include(c => c.Empleada)
+            .OrderByDescending(c => c.Inicio)
+            .Take(100)
+            .ToListAsync();
+
+        proximas = [.. citas.Where(c => c.Estado == EstadoCita.Confirmada && c.Fin >= ahora).OrderBy(c => c.Inicio)];
+        historial = [.. citas.Except(proximas)];
+    }
+
+    private bool PuedeCancelar(Cita c) => c.Inicio >= Reservas.Ahora.AddHours(negocio.HorasMinimasCancelacion);
+
+    private async Task Cancelar(int citaId)
+    {
+        confirmandoId = null;
+        mensaje = await Reservas.CancelarComoClienteAsync(citaId, usuarioId!);
+        await CargarAsync();
+    }
+}

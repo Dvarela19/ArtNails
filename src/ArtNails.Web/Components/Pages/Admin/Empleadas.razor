@@ -1,0 +1,414 @@
+@page "/admin/empleadas"
+@attribute [Authorize(Policy = "Admin")]
+@using Microsoft.AspNetCore.Identity
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject ArchivosService Archivos
+@inject ReservasService Reservas
+@inject UserManager<ApplicationUser> UserManager
+
+<PageTitle>Empleadas · Panel</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h3 mb-0">Empleadas y horarios</h1>
+    <button class="btn btn-primary btn-sm" @onclick="Nueva"><i class="bi bi-person-plus me-1"></i>Nueva empleada</button>
+</div>
+
+<Aviso @bind-Resultado="aviso" />
+
+<div class="row g-4">
+    <div class="col-lg-3">
+        <div class="card-soft p-2">
+            @foreach (var e in lista)
+            {
+                <button class="opcion d-flex align-items-center gap-2 mb-1 border-0 @(editando?.Id == e.Id ? "seleccionada" : "")" @onclick="() => Editar(e.Id)">
+                    @if (string.IsNullOrEmpty(e.Foto))
+                    {
+                        <div class="avatar avatar-sm">@Formato.Iniciales(e.Nombre)</div>
+                    }
+                    else
+                    {
+                        <img class="avatar avatar-sm" src="@e.Foto" alt="" />
+                    }
+                    <div>
+                        <div class="fw-semibold">@e.Nombre</div>
+                        <div class="small text-muted">@(e.Activa ? "Activa" : "Inactiva")</div>
+                    </div>
+                </button>
+            }
+            @if (lista.Count == 0)
+            {
+                <p class="text-muted small p-2 mb-0">Aún no hay empleadas.</p>
+            }
+        </div>
+    </div>
+
+    <div class="col-lg-9">
+        @if (editando is null)
+        {
+            <div class="card-soft p-5 text-center text-muted">Selecciona una empleada o crea una nueva.</div>
+        }
+        else
+        {
+            <EditForm Model="editando" OnValidSubmit="Guardar">
+                <DataAnnotationsValidator />
+                <div class="card-soft p-4 mb-3">
+                    <h2 class="h5 mb-3">Datos</h2>
+                    <div class="row g-3 align-items-center">
+                        <div class="col-md-2 text-center">
+                            @if (string.IsNullOrEmpty(editando.Foto))
+                            {
+                                <div class="avatar">@Formato.Iniciales(editando.Nombre)</div>
+                            }
+                            else
+                            {
+                                <img class="avatar" src="@editando.Foto" alt="" />
+                            }
+                        </div>
+                        <div class="col-md-10">
+                            <div class="row g-2">
+                                <div class="col-md-6"><label class="form-label small">Nombre</label><InputText class="form-control" @bind-Value="editando.Nombre" /><ValidationMessage For="() => editando.Nombre" /></div>
+                                <div class="col-6 col-md-2"><label class="form-label small">Orden</label><InputNumber class="form-control" @bind-Value="editando.Orden" /></div>
+                                <div class="col-6 col-md-4 d-flex align-items-end"><label class="form-check"><InputCheckbox class="form-check-input" @bind-Value="editando.Activa" /> Activa (recibe reservas)</label></div>
+                                <div class="col-12"><label class="form-label small">Descripción</label><InputText class="form-control" @bind-Value="editando.Descripcion" placeholder="Ej.: Especialista en Gel X y diseños" /></div>
+                                <div class="col-12">
+                                    <label class="form-label small">Foto (JPG, PNG o WEBP, máx. 5 MB)</label>
+                                    <div class="d-flex gap-2">
+                                        <InputFile class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp" OnChange="SubirFoto" />
+                                        @if (!string.IsNullOrEmpty(editando.Foto))
+                                        {
+                                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => editando.Foto = null">Quitar</button>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card-soft p-4 mb-3">
+                    <h2 class="h5 mb-3">Servicios que realiza</h2>
+                    @foreach (var cat in categorias)
+                    {
+                        <div class="mb-2">
+                            <div class="small fw-semibold text-muted">@cat.Nombre</div>
+                            @foreach (var s in cat.Servicios)
+                            {
+                                <label class="form-check form-check-inline">
+                                    <input type="checkbox" class="form-check-input" checked="@servicios.Contains(s.Id)" @onchange="ev => { if (ev.Value is true) servicios.Add(s.Id); else servicios.Remove(s.Id); }" /> @s.Nombre
+                                </label>
+                            }
+                        </div>
+                    }
+                    <button type="button" class="btn btn-sm btn-link px-0" @onclick="() => servicios = [.. categorias.SelectMany(c => c.Servicios).Select(s => s.Id)]">Marcar todos</button>
+                </div>
+
+                <div class="card-soft p-4 mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <h2 class="h5 mb-0">Horario semanal</h2>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="CopiarLunes">Copiar lunes a toda la semana</button>
+                    </div>
+                    @foreach (var dia in Formato.Semana)
+                    {
+                        var turnosDia = horario[dia];
+                        <div class="row g-2 align-items-center py-2 border-bottom">
+                            <div class="col-md-2 fw-semibold">@Formato.NombreDia(dia)</div>
+                            <div class="col-md-10">
+                                @if (turnosDia.Count == 0)
+                                {
+                                    <span class="text-muted small me-2">No trabaja</span>
+                                }
+                                @foreach (var t in turnosDia)
+                                {
+                                    var turno = t;
+                                    <span class="d-inline-flex align-items-center gap-1 me-3 mb-1">
+                                        <input type="time" class="form-control form-control-sm" style="width:auto" @bind="turno.Inicio" />
+                                        –
+                                        <input type="time" class="form-control form-control-sm" style="width:auto" @bind="turno.Fin" />
+                                        <button type="button" class="btn btn-sm btn-link text-danger" @onclick="() => turnosDia.Remove(turno)" aria-label="Quitar turno"><i class="bi bi-x-lg"></i></button>
+                                    </span>
+                                }
+                                <button type="button" class="btn btn-sm btn-link" @onclick="() => turnosDia.Add(new Turno())"><i class="bi bi-plus"></i> Turno</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="d-flex gap-2 mb-4">
+                    <button type="submit" class="btn btn-primary">Guardar cambios</button>
+                    <button type="button" class="btn btn-light" @onclick="() => editando = null">Cerrar</button>
+                </div>
+            </EditForm>
+
+            @if (editando.Id != 0)
+            {
+                <div class="card-soft p-4 mb-3">
+                    <h2 class="h5 mb-1">Bloqueos y días libres</h2>
+                    <p class="small text-muted">Vacaciones, permisos o pausas: en esos periodos no se ofrecen horas.</p>
+                    <div class="row g-2 align-items-end mb-3">
+                        <div class="col-md-3"><label class="form-label small">Desde</label><input type="datetime-local" class="form-control form-control-sm" @bind="nuevoBloqueo.Inicio" /></div>
+                        <div class="col-md-3"><label class="form-label small">Hasta</label><input type="datetime-local" class="form-control form-control-sm" @bind="nuevoBloqueo.Fin" /></div>
+                        <div class="col-md-4"><label class="form-label small">Motivo</label><input class="form-control form-control-sm" maxlength="120" @bind="nuevoBloqueo.Motivo" placeholder="Vacaciones, cita médica…" /></div>
+                        <div class="col-md-2"><button class="btn btn-sm btn-outline-primary w-100" @onclick="AgregarBloqueo">Agregar</button></div>
+                    </div>
+                    @if (bloqueos.Count == 0)
+                    {
+                        <p class="text-muted small mb-0">No hay bloqueos próximos.</p>
+                    }
+                    @foreach (var b in bloqueos)
+                    {
+                        <div class="bloqueo-card d-flex justify-content-between align-items-center">
+                            <span>@b.Inicio.ToString("dd/MM/yyyy HH:mm") → @b.Fin.ToString("dd/MM/yyyy HH:mm") · @(b.Motivo ?? "Bloqueado")</span>
+                            <button class="btn btn-sm btn-link text-danger" @onclick="() => EliminarBloqueo(b.Id)" aria-label="Eliminar bloqueo"><i class="bi bi-trash"></i></button>
+                        </div>
+                    }
+                </div>
+
+                <div class="card-soft p-4 mb-3">
+                    <h2 class="h5 mb-1">Acceso al panel</h2>
+                    <p class="small text-muted">Con una cuenta vinculada, la empleada puede entrar y ver/gestionar solo su propia agenda.</p>
+                    @if (cuentaVinculada is not null)
+                    {
+                        <div class="d-flex align-items-center gap-3">
+                            <span><i class="bi bi-person-check me-1 text-success"></i>@cuentaVinculada</span>
+                            <button class="btn btn-sm btn-outline-danger" @onclick="Desvincular">Quitar acceso</button>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="row g-2 align-items-end">
+                            <div class="col-md-5"><label class="form-label small">Correo de la cuenta</label><input type="email" class="form-control form-control-sm" @bind="correoCuenta" /></div>
+                            <div class="col-md-4"><label class="form-label small">Contraseña (solo si la cuenta no existe)</label><input type="password" class="form-control form-control-sm" autocomplete="new-password" @bind="claveCuenta" /></div>
+                            <div class="col-md-3"><button class="btn btn-sm btn-outline-primary w-100" @onclick="Vincular">Dar acceso</button></div>
+                        </div>
+                    }
+                </div>
+
+                <div class="text-end">
+                    <button class="btn btn-sm btn-outline-danger" @onclick="Eliminar">Eliminar empleada</button>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    private sealed class Turno
+    {
+        public TimeOnly Inicio { get; set; } = new(10, 0);
+        public TimeOnly Fin { get; set; } = new(18, 0);
+    }
+
+    private List<Empleada> lista = [];
+    private List<Categoria> categorias = [];
+    private Empleada? editando;
+    private string? fotoOriginal;
+    private HashSet<int> servicios = [];
+    private Dictionary<DayOfWeek, List<Turno>> horario = [];
+    private List<Bloqueo> bloqueos = [];
+    private Bloqueo nuevoBloqueo = new();
+    private string? cuentaVinculada, correoCuenta, claveCuenta;
+    private Resultado? aviso;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        categorias = await db.Categorias.AsNoTracking()
+            .Include(c => c.Servicios.OrderBy(s => s.Orden))
+            .OrderBy(c => c.Orden).ToListAsync();
+        await CargarListaAsync();
+        if (lista.Count > 0) await Editar(lista[0].Id);
+    }
+
+    private async Task CargarListaAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        lista = await db.Empleadas.AsNoTracking().OrderBy(e => e.Orden).ThenBy(e => e.Nombre).ToListAsync();
+    }
+
+    private void Nueva()
+    {
+        editando = new Empleada { Orden = lista.Count };
+        fotoOriginal = null;
+        servicios = [.. categorias.SelectMany(c => c.Servicios).Select(s => s.Id)];
+        horario = Formato.Semana.ToDictionary(d => d, d => d == DayOfWeek.Sunday ? new List<Turno>() : [new Turno()]);
+        bloqueos = [];
+        cuentaVinculada = null;
+    }
+
+    private async Task Editar(int id)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var e = await db.Empleadas.AsNoTracking()
+            .Include(x => x.Servicios).Include(x => x.Horarios).Include(x => x.Usuario)
+            .FirstAsync(x => x.Id == id);
+        editando = new Empleada { Id = e.Id, Nombre = e.Nombre, Descripcion = e.Descripcion, Foto = e.Foto, Activa = e.Activa, Orden = e.Orden, UsuarioId = e.UsuarioId };
+        fotoOriginal = e.Foto;
+        servicios = [.. e.Servicios.Select(s => s.Id)];
+        horario = Formato.Semana.ToDictionary(d => d, d => e.Horarios.Where(h => h.Dia == d).OrderBy(h => h.Inicio)
+            .Select(h => new Turno { Inicio = h.Inicio, Fin = h.Fin }).ToList());
+        cuentaVinculada = e.Usuario?.Email;
+        correoCuenta = claveCuenta = null;
+        await CargarBloqueosAsync();
+    }
+
+    private async Task CargarBloqueosAsync()
+    {
+        var hoy = Reservas.Ahora.Date;
+        nuevoBloqueo = new Bloqueo { Inicio = hoy.AddDays(1).AddHours(10), Fin = hoy.AddDays(1).AddHours(20) };
+        await using var db = await DbFactory.CreateDbContextAsync();
+        bloqueos = await db.Bloqueos.AsNoTracking().Where(b => b.EmpleadaId == editando!.Id && b.Fin >= hoy).OrderBy(b => b.Inicio).ToListAsync();
+    }
+
+    private async Task SubirFoto(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            editando!.Foto = await Archivos.GuardarImagenAsync(e.File, "empleadas");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException)
+        {
+            aviso = Resultado.Error(ex.Message);
+        }
+    }
+
+    private void CopiarLunes()
+    {
+        var lunes = horario[DayOfWeek.Monday];
+        foreach (var d in Formato.Semana.Where(d => d != DayOfWeek.Monday))
+            horario[d] = [.. lunes.Select(t => new Turno { Inicio = t.Inicio, Fin = t.Fin })];
+    }
+
+    private async Task Guardar()
+    {
+        foreach (var (dia, turnos) in horario)
+        {
+            if (turnos.Any(t => t.Fin <= t.Inicio))
+            {
+                aviso = Resultado.Error($"{Formato.NombreDia(dia)}: la hora de fin debe ser posterior a la de inicio.");
+                return;
+            }
+            var ordenados = turnos.OrderBy(t => t.Inicio).ToList();
+            if (ordenados.Zip(ordenados.Skip(1)).Any(p => p.Second.Inicio < p.First.Fin))
+            {
+                aviso = Resultado.Error($"{Formato.NombreDia(dia)}: hay turnos que se cruzan.");
+                return;
+            }
+        }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        Empleada entidad;
+        if (editando!.Id == 0)
+        {
+            entidad = new Empleada();
+            db.Empleadas.Add(entidad);
+        }
+        else
+        {
+            entidad = await db.Empleadas.Include(x => x.Servicios).Include(x => x.Horarios).FirstAsync(x => x.Id == editando.Id);
+            db.Horarios.RemoveRange(entidad.Horarios);
+        }
+
+        entidad.Nombre = editando.Nombre.Trim();
+        entidad.Descripcion = editando.Descripcion?.Trim();
+        entidad.Activa = editando.Activa;
+        entidad.Orden = editando.Orden;
+        entidad.Foto = editando.Foto;
+        entidad.Servicios = await db.Servicios.Where(s => servicios.Contains(s.Id)).ToListAsync();
+        entidad.Horarios = [.. horario.SelectMany(kv => kv.Value.Select(t => new HorarioEmpleada { Dia = kv.Key, Inicio = t.Inicio, Fin = t.Fin }))];
+        await db.SaveChangesAsync();
+
+        if (fotoOriginal != entidad.Foto) Archivos.Eliminar(fotoOriginal);
+
+        aviso = Resultado.Exito("Empleada guardada.");
+        await CargarListaAsync();
+        await Editar(entidad.Id);
+    }
+
+    private async Task AgregarBloqueo()
+    {
+        if (nuevoBloqueo.Fin <= nuevoBloqueo.Inicio)
+        {
+            aviso = Resultado.Error("La fecha final debe ser posterior a la inicial.");
+            return;
+        }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var choques = await db.Citas.CountAsync(c => c.EmpleadaId == editando!.Id && c.Estado == EstadoCita.Confirmada
+            && c.Inicio < nuevoBloqueo.Fin && c.Fin > nuevoBloqueo.Inicio);
+        db.Bloqueos.Add(new Bloqueo { EmpleadaId = editando!.Id, Inicio = nuevoBloqueo.Inicio, Fin = nuevoBloqueo.Fin, Motivo = nuevoBloqueo.Motivo?.Trim() });
+        await db.SaveChangesAsync();
+        aviso = choques == 0
+            ? Resultado.Exito("Bloqueo agregado.")
+            : Resultado.Error($"Bloqueo agregado, pero hay {choques} cita(s) confirmada(s) en ese periodo. Revísalas en la agenda.");
+        await CargarBloqueosAsync();
+    }
+
+    private async Task EliminarBloqueo(int id)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.Bloqueos.Where(b => b.Id == id && b.EmpleadaId == editando!.Id).ExecuteDeleteAsync();
+        await CargarBloqueosAsync();
+    }
+
+    private async Task Vincular()
+    {
+        var correo = correoCuenta?.Trim();
+        if (string.IsNullOrEmpty(correo)) { aviso = Resultado.Error("Escribe el correo de la cuenta."); return; }
+
+        var usuario = await UserManager.FindByEmailAsync(correo);
+        if (usuario is null)
+        {
+            if (string.IsNullOrEmpty(claveCuenta)) { aviso = Resultado.Error("No existe una cuenta con ese correo. Escribe una contraseña para crearla."); return; }
+            usuario = new ApplicationUser { UserName = correo, Email = correo, EmailConfirmed = true, Nombre = editando!.Nombre, CreadoEn = Reservas.Ahora };
+            var r = await UserManager.CreateAsync(usuario, claveCuenta);
+            if (!r.Succeeded) { aviso = Resultado.Error(string.Join(" ", r.Errors.Select(e => e.Description))); return; }
+        }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (await db.Empleadas.AnyAsync(e => e.UsuarioId == usuario.Id && e.Id != editando!.Id))
+        {
+            aviso = Resultado.Error("Esa cuenta ya está vinculada a otra empleada.");
+            return;
+        }
+        await db.Empleadas.Where(e => e.Id == editando!.Id).ExecuteUpdateAsync(u => u.SetProperty(e => e.UsuarioId, usuario.Id));
+        if (!await UserManager.IsInRoleAsync(usuario, Roles.Empleada)) await UserManager.AddToRoleAsync(usuario, Roles.Empleada);
+
+        aviso = Resultado.Exito($"{usuario.Email} ahora tiene acceso al panel.");
+        await Editar(editando!.Id);
+    }
+
+    private async Task Desvincular()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var usuarioId = editando!.UsuarioId;
+        await db.Empleadas.Where(e => e.Id == editando.Id).ExecuteUpdateAsync(u => u.SetProperty(e => e.UsuarioId, (string?)null));
+        if (usuarioId is not null && await UserManager.FindByIdAsync(usuarioId) is { } usuario)
+        {
+            await UserManager.RemoveFromRoleAsync(usuario, Roles.Empleada);
+            await UserManager.UpdateSecurityStampAsync(usuario); // cierra su sesión activa
+        }
+        aviso = Resultado.Exito("Acceso retirado.");
+        await Editar(editando.Id);
+    }
+
+    private async Task Eliminar()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var id = editando!.Id;
+        if (await db.Citas.AnyAsync(c => c.EmpleadaId == id))
+        {
+            await db.Empleadas.Where(e => e.Id == id).ExecuteUpdateAsync(u => u.SetProperty(e => e.Activa, false));
+            aviso = Resultado.Exito("Tiene citas registradas, así que se marcó como inactiva en lugar de eliminarse.");
+            await CargarListaAsync();
+            await Editar(id);
+            return;
+        }
+        if (editando.UsuarioId is not null) await Desvincular();
+        var e = await db.Empleadas.Include(x => x.Servicios).FirstAsync(x => x.Id == id);
+        db.Empleadas.Remove(e);
+        await db.SaveChangesAsync();
+        Archivos.Eliminar(e.Foto);
+        editando = null;
+        aviso = Resultado.Exito("Empleada eliminada.");
+        await CargarListaAsync();
+    }
+}

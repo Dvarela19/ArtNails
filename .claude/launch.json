@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "artnails",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": ["run", "--project", "src/ArtNails.Web", "--launch-profile", "http"],
+      "port": 5065
+    }
+  ]
+}

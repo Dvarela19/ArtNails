@@ -1,0 +1,152 @@
+@page "/admin"
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject ReservasService Reservas
+
+<PageTitle>Resumen · Panel</PageTitle>
+
+<div class="d-flex justify-content-between align-items-end flex-wrap gap-2 mb-4">
+    <div>
+        <h1 class="h3 mb-0">Hola, @nombre</h1>
+        <p class="text-muted mb-0">@Formato.FechaLarga(Reservas.Ahora)</p>
+    </div>
+    <a class="btn btn-primary" href="admin/agenda"><i class="bi bi-calendar3 me-1"></i>Abrir agenda</a>
+</div>
+
+@if (sesion is { EsAdmin: false, EmpleadaId: null })
+{
+    <div class="alert alert-warning">Tu cuenta aún no está vinculada a una ficha de empleada. Pide a un administrador que la vincule en “Empleadas y horarios”.</div>
+}
+
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="card-soft kpi d-flex justify-content-between">
+            <div><div class="valor">@citasHoy.Count</div><div class="etiqueta">Citas hoy</div></div>
+            <div class="icono"><i class="bi bi-calendar-day"></i></div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card-soft kpi d-flex justify-content-between">
+            <div><div class="valor">@proximos7</div><div class="etiqueta">Próximos 7 días</div></div>
+            <div class="icono"><i class="bi bi-calendar-week"></i></div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card-soft kpi d-flex justify-content-between">
+            <div><div class="valor">@Formato.Precio(ingresosMes, negocio.Moneda)</div><div class="etiqueta">Ingresos del mes (estimado)</div></div>
+            <div class="icono"><i class="bi bi-cash-coin"></i></div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card-soft kpi d-flex justify-content-between">
+            @if (sesion?.EsAdmin == true)
+            {
+                <div><div class="valor">@clientesNuevosMes</div><div class="etiqueta">Clientes nuevos del mes</div></div>
+                <div class="icono"><i class="bi bi-person-plus"></i></div>
+            }
+            else
+            {
+                <div><div class="valor">@completadasMes</div><div class="etiqueta">Completadas este mes</div></div>
+                <div class="icono"><i class="bi bi-check2-circle"></i></div>
+            }
+        </div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <div class="col-xl-8">
+        <div class="card-soft p-4 h-100">
+            <h2 class="h5 mb-3">Citas de hoy</h2>
+            @if (citasHoy.Count == 0)
+            {
+                <p class="text-muted mb-0">No hay citas para hoy.</p>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-soft mb-0">
+                        <thead><tr><th>Hora</th><th>Cliente</th><th>Servicio</th><th>Especialista</th><th>Estado</th></tr></thead>
+                        <tbody>
+                            @foreach (var c in citasHoy)
+                            {
+                                <tr>
+                                    <td class="fw-semibold">@Formato.Hora(c.Inicio)</td>
+                                    <td>@c.Cliente?.NombreCompleto<div class="small text-muted">@c.Cliente?.PhoneNumber</div></td>
+                                    <td>@c.Servicio?.Nombre</td>
+                                    <td>@c.Empleada?.Nombre</td>
+                                    <td><span class="estado estado-@c.Estado">@Formato.NombreEstado(c.Estado)</span></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+    <div class="col-xl-4">
+        <div class="card-soft p-4 h-100">
+            <h2 class="h5 mb-3">Servicios más pedidos (30 días)</h2>
+            @if (top.Count == 0)
+            {
+                <p class="text-muted mb-0">Aún no hay datos.</p>
+            }
+            @foreach (var (nombreServicio, total) in top)
+            {
+                <div class="mb-3">
+                    <div class="d-flex justify-content-between small"><span>@nombreServicio</span><span class="fw-semibold">@total</span></div>
+                    <div class="progress" style="height:6px">
+                        <div class="progress-bar" style="width:@(top[0].Total == 0 ? 0 : total * 100 / top[0].Total)%; background: var(--an-rose)"></div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private SesionPersonal? sesion;
+    private Negocio negocio = new();
+    private string? nombre;
+    private List<Cita> citasHoy = [];
+    private int proximos7, clientesNuevosMes, completadasMes;
+    private decimal ingresosMes;
+    private List<(string Nombre, int Total)> top = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        sesion = await SesionPersonal.ObtenerAsync(AuthState, DbFactory);
+        nombre = (await AuthState).User.NombreVisible();
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        negocio = await ReservasService.ObtenerNegocioAsync(db);
+
+        var ahora = Reservas.Ahora;
+        var hoy = ahora.Date;
+        var inicioMes = new DateTime(hoy.Year, hoy.Month, 1);
+
+        var citas = db.Citas.AsNoTracking();
+        if (sesion.FiltroEmpleada is int eid) citas = citas.Where(c => c.EmpleadaId == eid);
+        var activas = citas.Where(c => c.Estado != EstadoCita.Cancelada);
+
+        citasHoy = await citas.Where(c => c.Inicio >= hoy && c.Inicio < hoy.AddDays(1))
+            .Include(c => c.Cliente).Include(c => c.Servicio).Include(c => c.Empleada)
+            .OrderBy(c => c.Inicio).ToListAsync();
+        proximos7 = await activas.CountAsync(c => c.Inicio >= ahora && c.Inicio < hoy.AddDays(8));
+        ingresosMes = await activas.Where(c => c.Estado != EstadoCita.NoAsistio && c.Inicio >= inicioMes && c.Inicio < inicioMes.AddMonths(1))
+            .SumAsync(c => (decimal?)c.Precio) ?? 0;
+        completadasMes = await citas.CountAsync(c => c.Estado == EstadoCita.Completada && c.Inicio >= inicioMes);
+
+        if (sesion.EsAdmin)
+        {
+            var clienteRolId = await db.Roles.Where(r => r.Name == Roles.Cliente).Select(r => r.Id).FirstOrDefaultAsync();
+            clientesNuevosMes = await db.Users.CountAsync(u => u.CreadoEn >= inicioMes && db.UserRoles.Any(ur => ur.UserId == u.Id && ur.RoleId == clienteRolId));
+        }
+
+        var datosTop = await activas.Where(c => c.Inicio >= hoy.AddDays(-30))
+            .GroupBy(c => c.Servicio!.Nombre)
+            .Select(g => new { Nombre = g.Key, Total = g.Count() })
+            .OrderByDescending(x => x.Total).Take(5).ToListAsync();
+        top = [.. datosTop.Select(x => (x.Nombre, x.Total))];
+    }
+}

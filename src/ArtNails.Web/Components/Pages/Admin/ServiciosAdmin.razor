@@ -1,0 +1,248 @@
+@page "/admin/servicios"
+@attribute [Authorize(Policy = "Admin")]
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+
+<PageTitle>Servicios · Panel</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+    <h1 class="h3 mb-0">Servicios</h1>
+    <div class="d-flex gap-2">
+        <button class="btn btn-outline-primary btn-sm" @onclick="NuevaCategoria"><i class="bi bi-folder-plus me-1"></i>Categoría</button>
+        <button class="btn btn-primary btn-sm" @onclick="NuevoServicio" disabled="@(categorias.Count == 0)"><i class="bi bi-plus-lg me-1"></i>Servicio</button>
+    </div>
+</div>
+
+<Aviso @bind-Resultado="aviso" />
+
+@if (categoriaEditando is not null)
+{
+    <div class="card-soft p-4 mb-4">
+        <h2 class="h5">@(categoriaEditando.Id == 0 ? "Nueva categoría" : "Editar categoría")</h2>
+        <EditForm Model="categoriaEditando" OnValidSubmit="GuardarCategoria">
+            <DataAnnotationsValidator />
+            <div class="row g-2">
+                <div class="col-md-4"><label class="form-label small">Nombre</label><InputText class="form-control" @bind-Value="categoriaEditando.Nombre" /><ValidationMessage For="() => categoriaEditando.Nombre" /></div>
+                <div class="col-md-5"><label class="form-label small">Descripción</label><InputText class="form-control" @bind-Value="categoriaEditando.Descripcion" /></div>
+                <div class="col-md-1"><label class="form-label small">Orden</label><InputNumber class="form-control" @bind-Value="categoriaEditando.Orden" /></div>
+                <div class="col-md-2 d-flex align-items-end"><label class="form-check"><InputCheckbox class="form-check-input" @bind-Value="categoriaEditando.Activa" /> Visible</label></div>
+            </div>
+            <div class="mt-3 d-flex gap-2">
+                <button class="btn btn-primary btn-sm" type="submit">Guardar</button>
+                <button class="btn btn-light btn-sm" type="button" @onclick="() => categoriaEditando = null">Cancelar</button>
+                @if (categoriaEditando.Id != 0)
+                {
+                    <button class="btn btn-outline-danger btn-sm ms-auto" type="button" @onclick="EliminarCategoria">Eliminar categoría</button>
+                }
+            </div>
+        </EditForm>
+    </div>
+}
+
+@if (servicioEditando is not null)
+{
+    <div class="card-soft p-4 mb-4">
+        <h2 class="h5">@(servicioEditando.Id == 0 ? "Nuevo servicio" : "Editar servicio")</h2>
+        <EditForm Model="servicioEditando" OnValidSubmit="GuardarServicio">
+            <DataAnnotationsValidator />
+            <div class="row g-3">
+                <div class="col-md-5"><label class="form-label small">Nombre</label><InputText class="form-control" @bind-Value="servicioEditando.Nombre" /><ValidationMessage For="() => servicioEditando.Nombre" /></div>
+                <div class="col-md-3">
+                    <label class="form-label small">Categoría</label>
+                    <InputSelect class="form-select" @bind-Value="servicioEditando.CategoriaId">
+                        @foreach (var c in categorias)
+                        {
+                            <option value="@c.Id">@c.Nombre</option>
+                        }
+                    </InputSelect>
+                </div>
+                <div class="col-6 col-md-2"><label class="form-label small">Duración (min)</label><InputNumber class="form-control" @bind-Value="servicioEditando.DuracionMinutos" /><ValidationMessage For="() => servicioEditando.DuracionMinutos" /></div>
+                <div class="col-6 col-md-2"><label class="form-label small">Precio (@negocio.Moneda)</label><InputNumber class="form-control" @bind-Value="servicioEditando.Precio" /><ValidationMessage For="() => servicioEditando.Precio" /></div>
+                <div class="col-md-8"><label class="form-label small">Descripción (opcional)</label><InputText class="form-control" @bind-Value="servicioEditando.Descripcion" /></div>
+                <div class="col-6 col-md-2"><label class="form-label small">Orden</label><InputNumber class="form-control" @bind-Value="servicioEditando.Orden" /></div>
+                <div class="col-6 col-md-2 d-flex align-items-end"><label class="form-check"><InputCheckbox class="form-check-input" @bind-Value="servicioEditando.Activo" /> Activo</label></div>
+                <div class="col-12">
+                    <label class="form-label small d-block">¿Quién lo realiza?</label>
+                    @foreach (var e in empleadas)
+                    {
+                        <label class="form-check form-check-inline">
+                            <input type="checkbox" class="form-check-input" checked="@empleadasServicio.Contains(e.Id)" @onchange="ev => Alternar(empleadasServicio, e.Id, ev)" /> @e.Nombre
+                        </label>
+                    }
+                </div>
+            </div>
+            <div class="mt-3 d-flex gap-2">
+                <button class="btn btn-primary btn-sm" type="submit">Guardar</button>
+                <button class="btn btn-light btn-sm" type="button" @onclick="() => servicioEditando = null">Cancelar</button>
+                @if (servicioEditando.Id != 0)
+                {
+                    <button class="btn btn-outline-danger btn-sm ms-auto" type="button" @onclick="EliminarServicio">Eliminar</button>
+                }
+            </div>
+        </EditForm>
+    </div>
+}
+
+@foreach (var cat in categorias)
+{
+    <div class="card-soft p-3 mb-3">
+        <div class="d-flex align-items-center gap-2 mb-2">
+            <h2 class="h5 mb-0">@cat.Nombre</h2>
+            @if (!cat.Activa)
+            {
+                <span class="badge bg-secondary">Oculta</span>
+            }
+            <button class="btn btn-sm btn-link" @onclick="() => EditarCategoria(cat)"><i class="bi bi-pencil"></i></button>
+        </div>
+        @if (cat.Servicios.Count == 0)
+        {
+            <p class="text-muted small mb-0">Sin servicios.</p>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-soft table-hover mb-0">
+                    <thead><tr><th>Servicio</th><th>Duración</th><th>Precio</th><th>Especialistas</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var s in cat.Servicios)
+                        {
+                            <tr class="@(s.Activo ? "" : "text-muted")">
+                                <td>@s.Nombre @if (!s.Activo) { <span class="badge bg-secondary ms-1">Inactivo</span> }</td>
+                                <td>@Formato.Duracion(s.DuracionMinutos)</td>
+                                <td>@Formato.Precio(s.Precio, negocio.Moneda)</td>
+                                <td class="small">@(s.Empleadas.Count == 0 ? "— nadie —" : string.Join(", ", s.Empleadas.OrderBy(e => e.Orden).ThenBy(e => e.Nombre).Select(e => e.Nombre)))</td>
+                                <td class="text-end"><button class="btn btn-sm btn-outline-secondary" @onclick="() => EditarServicio(s)"><i class="bi bi-pencil"></i></button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private Negocio negocio = new();
+    private List<Categoria> categorias = [];
+    private List<Empleada> empleadas = [];
+    private Categoria? categoriaEditando;
+    private Servicio? servicioEditando;
+    private HashSet<int> empleadasServicio = [];
+    private Resultado? aviso;
+
+    protected override async Task OnInitializedAsync() => await CargarAsync();
+
+    private async Task CargarAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        negocio = await ReservasService.ObtenerNegocioAsync(db);
+        categorias = await db.Categorias.AsNoTracking()
+            .Include(c => c.Servicios.OrderBy(s => s.Orden).ThenBy(s => s.Nombre)).ThenInclude(s => s.Empleadas)
+            .OrderBy(c => c.Orden).ThenBy(c => c.Nombre).ToListAsync();
+        empleadas = await db.Empleadas.AsNoTracking().OrderBy(e => e.Orden).ThenBy(e => e.Nombre).ToListAsync();
+    }
+
+    private void NuevaCategoria() { servicioEditando = null; categoriaEditando = new Categoria { Orden = categorias.Count }; }
+
+    private void EditarCategoria(Categoria c)
+    {
+        servicioEditando = null;
+        categoriaEditando = new Categoria { Id = c.Id, Nombre = c.Nombre, Descripcion = c.Descripcion, Orden = c.Orden, Activa = c.Activa };
+    }
+
+    private async Task GuardarCategoria()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (categoriaEditando!.Id == 0) db.Categorias.Add(categoriaEditando);
+        else db.Categorias.Update(categoriaEditando);
+        await db.SaveChangesAsync();
+        categoriaEditando = null;
+        aviso = Resultado.Exito("Categoría guardada.");
+        await CargarAsync();
+    }
+
+    private async Task EliminarCategoria()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (await db.Servicios.AnyAsync(s => s.CategoriaId == categoriaEditando!.Id))
+        {
+            aviso = Resultado.Error("La categoría tiene servicios. Muévelos o elimínalos primero (o desmarca “Visible”).");
+            return;
+        }
+        await db.Categorias.Where(c => c.Id == categoriaEditando!.Id).ExecuteDeleteAsync();
+        categoriaEditando = null;
+        aviso = Resultado.Exito("Categoría eliminada.");
+        await CargarAsync();
+    }
+
+    private void NuevoServicio()
+    {
+        categoriaEditando = null;
+        servicioEditando = new Servicio { CategoriaId = categorias[0].Id, DuracionMinutos = 60 };
+        empleadasServicio = [.. empleadas.Where(e => e.Activa).Select(e => e.Id)];
+    }
+
+    private void EditarServicio(Servicio s)
+    {
+        categoriaEditando = null;
+        servicioEditando = new Servicio
+        {
+            Id = s.Id, CategoriaId = s.CategoriaId, Nombre = s.Nombre, Descripcion = s.Descripcion,
+            DuracionMinutos = s.DuracionMinutos, Precio = s.Precio, Orden = s.Orden, Activo = s.Activo,
+        };
+        empleadasServicio = [.. s.Empleadas.Select(e => e.Id)];
+    }
+
+    private async Task GuardarServicio()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var dato = servicioEditando!;
+        Servicio entidad;
+        if (dato.Id == 0)
+        {
+            entidad = new Servicio();
+            db.Servicios.Add(entidad);
+        }
+        else
+        {
+            entidad = await db.Servicios.Include(s => s.Empleadas).FirstAsync(s => s.Id == dato.Id);
+        }
+        entidad.CategoriaId = dato.CategoriaId;
+        entidad.Nombre = dato.Nombre.Trim();
+        entidad.Descripcion = dato.Descripcion?.Trim();
+        entidad.DuracionMinutos = dato.DuracionMinutos;
+        entidad.Precio = dato.Precio;
+        entidad.Orden = dato.Orden;
+        entidad.Activo = dato.Activo;
+        entidad.Empleadas = await db.Empleadas.Where(e => empleadasServicio.Contains(e.Id)).ToListAsync();
+        await db.SaveChangesAsync();
+
+        servicioEditando = null;
+        aviso = Resultado.Exito("Servicio guardado.");
+        await CargarAsync();
+    }
+
+    private async Task EliminarServicio()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var id = servicioEditando!.Id;
+        if (await db.Citas.AnyAsync(c => c.ServicioId == id))
+        {
+            await db.Servicios.Where(s => s.Id == id).ExecuteUpdateAsync(u => u.SetProperty(s => s.Activo, false));
+            aviso = Resultado.Exito("El servicio tiene citas registradas, así que se desactivó en lugar de eliminarse.");
+        }
+        else
+        {
+            var s = await db.Servicios.Include(x => x.Empleadas).FirstAsync(x => x.Id == id);
+            db.Servicios.Remove(s);
+            await db.SaveChangesAsync();
+            aviso = Resultado.Exito("Servicio eliminado.");
+        }
+        servicioEditando = null;
+        await CargarAsync();
+    }
+
+    private static void Alternar(HashSet<int> conjunto, int id, ChangeEventArgs e)
+    {
+        if (e.Value is true) conjunto.Add(id); else conjunto.Remove(id);
+    }
+}

@@ -1,0 +1,387 @@
+@page "/admin/agenda"
+@using Microsoft.AspNetCore.Identity
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject ReservasService Reservas
+@inject UserManager<ApplicationUser> UserManager
+
+<PageTitle>Agenda · Panel</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+    <h1 class="h3 mb-0">Agenda</h1>
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <button class="btn btn-sm btn-outline-secondary" @onclick="() => IrA(fecha.AddDays(-1))" aria-label="Día anterior"><i class="bi bi-chevron-left"></i></button>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="() => IrA(DateOnly.FromDateTime(Reservas.Ahora))">Hoy</button>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="() => IrA(fecha.AddDays(1))" aria-label="Día siguiente"><i class="bi bi-chevron-right"></i></button>
+        <input type="date" class="form-control form-control-sm" style="width:auto" value="@fecha.ToString("yyyy-MM-dd")" @onchange="CambiarFecha" />
+        <button class="btn btn-sm btn-primary" @onclick="AbrirNueva" disabled="@(sesion?.FiltroEmpleada == -1)"><i class="bi bi-plus-lg me-1"></i>Nueva cita</button>
+    </div>
+</div>
+<p class="text-muted">@Formato.FechaLarga(fecha)</p>
+
+<Aviso @bind-Resultado="aviso" />
+
+@if (nueva is not null)
+{
+    <div class="card-soft p-4 mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h2 class="h5 mb-0">Nueva cita</h2>
+            <button class="btn-close" @onclick="() => nueva = null" aria-label="Cerrar"></button>
+        </div>
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <label class="form-label fw-semibold">Cliente</label>
+                @if (nueva.Cliente is not null)
+                {
+                    <div class="d-flex align-items-center justify-content-between border rounded-3 p-2">
+                        <div><div class="fw-semibold">@nueva.Cliente.NombreCompleto</div><div class="small text-muted">@nueva.Cliente.PhoneNumber · @MostrarCorreo(nueva.Cliente.Email)</div></div>
+                        <button class="btn btn-sm btn-link" @onclick="() => nueva.Cliente = null">Cambiar</button>
+                    </div>
+                }
+                else if (!nueva.ClienteNuevo)
+                {
+                    <input class="form-control" placeholder="Buscar por nombre, teléfono o correo…" @bind="nueva.Busqueda" @bind:event="oninput" @bind:after="BuscarClientes" />
+                    <div class="list-group mt-1">
+                        @foreach (var u in resultadosClientes)
+                        {
+                            <button type="button" class="list-group-item list-group-item-action" @onclick="() => { nueva.Cliente = u; resultadosClientes = []; }">
+                                <span class="fw-semibold">@u.NombreCompleto</span> <span class="small text-muted">@u.PhoneNumber · @MostrarCorreo(u.Email)</span>
+                            </button>
+                        }
+                    </div>
+                    <button class="btn btn-sm btn-link px-0 mt-1" @onclick="() => nueva.ClienteNuevo = true"><i class="bi bi-person-plus me-1"></i>Cliente nuevo (sin cuenta)</button>
+                }
+                else
+                {
+                    <div class="row g-2">
+                        <div class="col-6"><input class="form-control" placeholder="Nombre *" @bind="nueva.NuevoNombre" /></div>
+                        <div class="col-6"><input class="form-control" placeholder="Apellidos" @bind="nueva.NuevoApellidos" /></div>
+                        <div class="col-6"><input class="form-control" placeholder="Teléfono *" @bind="nueva.NuevoTelefono" /></div>
+                        <div class="col-6"><input class="form-control" type="email" placeholder="Correo (opcional)" @bind="nueva.NuevoCorreo" /></div>
+                    </div>
+                    <button class="btn btn-sm btn-link px-0 mt-1" @onclick="() => nueva.ClienteNuevo = false">Buscar cliente existente</button>
+                }
+            </div>
+            <div class="col-lg-6">
+                <div class="row g-2">
+                    <div class="col-12">
+                        <label class="form-label fw-semibold">Servicio</label>
+                        <select class="form-select" @bind="nueva.ServicioId" @bind:after="CargarHorasNueva">
+                            <option value="0">Elige…</option>
+                            @foreach (var s in servicios)
+                            {
+                                <option value="@s.Id">@s.Categoria?.Nombre · @s.Nombre (@Formato.Duracion(s.DuracionMinutos))</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label fw-semibold">Especialista</label>
+                        <select class="form-select" @bind="nueva.EmpleadaId" @bind:after="CargarHorasNueva" disabled="@(!sesion!.EsAdmin)">
+                            @if (sesion.EsAdmin)
+                            {
+                                <option value="0">Cualquiera disponible</option>
+                            }
+                            @foreach (var e in empleadas)
+                            {
+                                <option value="@e.Id">@e.Nombre</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label fw-semibold">Fecha</label>
+                        <input type="date" class="form-control" @bind="nueva.Fecha" @bind:after="CargarHorasNueva" />
+                    </div>
+                </div>
+            </div>
+            <div class="col-12">
+                <label class="form-label fw-semibold">Hora</label>
+                @if (nueva.ServicioId == 0)
+                {
+                    <div class="text-muted small">Elige un servicio para ver las horas libres.</div>
+                }
+                else if (horasNueva.Count == 0)
+                {
+                    <div class="text-muted small">No hay horas libres para esa combinación.</div>
+                }
+                else
+                {
+                    <div class="horas">
+                        @foreach (var h in horasNueva)
+                        {
+                            var hd = h.Inicio;
+                            <button type="button" class="hora @(nueva.Hora == hd ? "seleccionada" : "")" @onclick="() => nueva.Hora = hd">@Formato.Hora(hd)</button>
+                        }
+                    </div>
+                }
+            </div>
+            <div class="col-12">
+                <input class="form-control" placeholder="Notas (opcional)" maxlength="500" @bind="nueva.Notas" />
+            </div>
+            <div class="col-12 text-end">
+                <button class="btn btn-primary" @onclick="GuardarNueva" disabled="@guardando">Guardar cita</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (sesion?.FiltroEmpleada == -1)
+{
+    <div class="alert alert-warning">Tu cuenta no está vinculada a una ficha de empleada.</div>
+}
+else
+{
+    <div class="agenda">
+        @foreach (var e in empleadas)
+        {
+            var delDia = citas.Where(c => c.EmpleadaId == e.Id).ToList();
+            var bloqueosDia = bloqueos.Where(b => b.EmpleadaId == e.Id).ToList();
+            var turnos = e.Horarios.Where(h => h.Dia == fecha.DayOfWeek).OrderBy(h => h.Inicio).ToList();
+            <div class="agenda-col">
+                <div class="card-soft p-3">
+                    <div class="d-flex align-items-center gap-2 mb-1">
+                        <div class="avatar avatar-sm">@Formato.Iniciales(e.Nombre)</div>
+                        <h3 class="mb-0">@e.Nombre</h3>
+                        <span class="badge bg-light text-dark ms-auto">@delDia.Count(c => c.OcupaHorario) citas</span>
+                    </div>
+                    <div class="small text-muted mb-3">
+                        @(turnos.Count == 0 ? "No trabaja este día" : string.Join(" · ", turnos.Select(t => $"{Formato.Hora(t.Inicio)}–{Formato.Hora(t.Fin)}")))
+                    </div>
+                    @foreach (var b in bloqueosDia)
+                    {
+                        <div class="bloqueo-card"><i class="bi bi-slash-circle me-1"></i>@Formato.Hora(b.Inicio < Dia ? Dia : b.Inicio)–@Formato.Hora(b.Fin > Dia.AddDays(1) ? Dia.AddDays(1).AddMinutes(-1) : b.Fin) · @(b.Motivo ?? "Bloqueado")</div>
+                    }
+                    @if (delDia.Count == 0 && bloqueosDia.Count == 0)
+                    {
+                        <p class="text-muted small mb-0">Sin citas.</p>
+                    }
+                    @foreach (var c in delDia)
+                    {
+                        <div class="cita-card @c.Estado">
+                            <div class="d-flex justify-content-between">
+                                <span class="hora-cita">@Formato.Hora(c.Inicio)–@Formato.Hora(c.Fin)</span>
+                                <span class="estado estado-@c.Estado">@Formato.NombreEstado(c.Estado)</span>
+                            </div>
+                            <div class="fw-semibold">@c.Cliente?.NombreCompleto</div>
+                            <div class="small">@c.Servicio?.Nombre · @Formato.Precio(c.Precio, negocio.Moneda)</div>
+                            @if (!string.IsNullOrWhiteSpace(c.Cliente?.PhoneNumber))
+                            {
+                                <div class="small"><a href="tel:@c.Cliente.PhoneNumber"><i class="bi bi-telephone me-1"></i>@c.Cliente.PhoneNumber</a></div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(c.Notas))
+                            {
+                                <div class="small text-muted"><i class="bi bi-chat-left-text me-1"></i>@c.Notas</div>
+                            }
+                            <div class="d-flex flex-wrap gap-1 mt-2">
+                                @if (c.Estado == EstadoCita.Cancelada)
+                                {
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => Cambiar(c, EstadoCita.Confirmada)">Reactivar</button>
+                                }
+                                else
+                                {
+                                    @if (c.Estado != EstadoCita.Completada)
+                                    {
+                                        <button class="btn btn-sm btn-outline-success" @onclick="() => Cambiar(c, EstadoCita.Completada)" title="Marcar completada"><i class="bi bi-check2"></i></button>
+                                    }
+                                    @if (c.Estado != EstadoCita.NoAsistio)
+                                    {
+                                        <button class="btn btn-sm btn-outline-warning" @onclick="() => Cambiar(c, EstadoCita.NoAsistio)" title="No asistió"><i class="bi bi-person-x"></i></button>
+                                    }
+                                    @if (c.Estado != EstadoCita.Confirmada)
+                                    {
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => Cambiar(c, EstadoCita.Confirmada)" title="Volver a confirmada"><i class="bi bi-arrow-counterclockwise"></i></button>
+                                    }
+                                    @if (cancelandoId == c.Id)
+                                    {
+                                        <button class="btn btn-sm btn-danger" @onclick="() => Cambiar(c, EstadoCita.Cancelada)">¿Cancelar? Sí</button>
+                                        <button class="btn btn-sm btn-light" @onclick="() => cancelandoId = null">No</button>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn btn-sm btn-outline-danger" @onclick="() => cancelandoId = c.Id" title="Cancelar cita"><i class="bi bi-x-lg"></i></button>
+                                    }
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+    [SupplyParameterFromQuery(Name = "fecha")] private string? QFecha { get; set; }
+
+    private SesionPersonal? sesion;
+    private Negocio negocio = new();
+    private DateOnly fecha;
+    private DateTime Dia => fecha.ToDateTime(TimeOnly.MinValue);
+    private List<Empleada> empleadas = [];
+    private List<Servicio> servicios = [];
+    private List<Cita> citas = [];
+    private List<Bloqueo> bloqueos = [];
+    private int? cancelandoId;
+    private Resultado? aviso;
+    private bool guardando;
+
+    private NuevaCita? nueva;
+    private List<ApplicationUser> resultadosClientes = [];
+    private List<HoraDisponible> horasNueva = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        sesion = await SesionPersonal.ObtenerAsync(AuthState, DbFactory);
+        fecha = DateOnly.TryParse(QFecha, out var f) ? f : DateOnly.FromDateTime(Reservas.Ahora);
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        negocio = await ReservasService.ObtenerNegocioAsync(db);
+        var q = db.Empleadas.AsNoTracking().Include(e => e.Horarios).Where(e => e.Activa || e.Id == sesion.EmpleadaId);
+        if (sesion.FiltroEmpleada is int eid) q = q.Where(e => e.Id == eid);
+        empleadas = await q.OrderBy(e => e.Orden).ThenBy(e => e.Nombre).ToListAsync();
+        servicios = await db.Servicios.AsNoTracking().Include(s => s.Categoria).Where(s => s.Activo)
+            .OrderBy(s => s.Categoria!.Orden).ThenBy(s => s.Orden).ToListAsync();
+        await CargarDiaAsync();
+    }
+
+    private async Task CargarDiaAsync()
+    {
+        var ids = empleadas.Select(e => e.Id).ToList();
+        var desde = Dia;
+        var hasta = Dia.AddDays(1);
+        await using var db = await DbFactory.CreateDbContextAsync();
+        citas = await db.Citas.AsNoTracking()
+            .Where(c => ids.Contains(c.EmpleadaId) && c.Inicio >= desde && c.Inicio < hasta)
+            .Include(c => c.Cliente).Include(c => c.Servicio)
+            .OrderBy(c => c.Inicio).ToListAsync();
+        bloqueos = await db.Bloqueos.AsNoTracking()
+            .Where(b => ids.Contains(b.EmpleadaId) && b.Inicio < hasta && b.Fin > desde)
+            .OrderBy(b => b.Inicio).ToListAsync();
+    }
+
+    private async Task IrA(DateOnly d)
+    {
+        fecha = d;
+        cancelandoId = null;
+        await CargarDiaAsync();
+    }
+
+    private async Task CambiarFecha(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParse(e.Value?.ToString(), out var d)) await IrA(d);
+    }
+
+    private async Task Cambiar(Cita c, EstadoCita estado)
+    {
+        cancelandoId = null;
+        aviso = await Reservas.CambiarEstadoAsync(c.Id, estado, sesion!.FiltroEmpleada);
+        await CargarDiaAsync();
+    }
+
+    // ---------- Nueva cita ----------
+
+    private sealed class NuevaCita
+    {
+        public ApplicationUser? Cliente { get; set; }
+        public string? Busqueda { get; set; }
+        public bool ClienteNuevo { get; set; }
+        public string? NuevoNombre { get; set; }
+        public string? NuevoApellidos { get; set; }
+        public string? NuevoTelefono { get; set; }
+        public string? NuevoCorreo { get; set; }
+        public int ServicioId { get; set; }
+        public int EmpleadaId { get; set; }
+        public DateOnly Fecha { get; set; }
+        public DateTime? Hora { get; set; }
+        public string? Notas { get; set; }
+    }
+
+    private void AbrirNueva()
+    {
+        nueva = new NuevaCita { Fecha = fecha, EmpleadaId = sesion!.EsAdmin ? 0 : sesion.EmpleadaId ?? 0 };
+        horasNueva = [];
+        resultadosClientes = [];
+    }
+
+    private async Task BuscarClientes()
+    {
+        var texto = nueva?.Busqueda?.Trim();
+        if (string.IsNullOrEmpty(texto) || texto.Length < 2) { resultadosClientes = []; return; }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        resultadosClientes = await db.Users.AsNoTracking()
+            .Where(u => u.Nombre.Contains(texto) || u.Apellidos.Contains(texto) || u.Email!.Contains(texto) || u.PhoneNumber!.Contains(texto))
+            .OrderBy(u => u.Nombre).Take(8).ToListAsync();
+    }
+
+    private async Task CargarHorasNueva()
+    {
+        if (nueva is null) return;
+        nueva.Hora = null;
+        horasNueva = nueva.ServicioId == 0 ? [] :
+            await Reservas.HorasDisponiblesAsync(nueva.ServicioId, nueva.EmpleadaId == 0 ? null : nueva.EmpleadaId, nueva.Fecha, comoPersonal: true);
+    }
+
+    private async Task GuardarNueva()
+    {
+        if (nueva is null) return;
+        if (nueva.ServicioId == 0 || nueva.Hora is null) { aviso = Resultado.Error("Elige servicio y hora."); return; }
+
+        guardando = true;
+        try
+        {
+            var cliente = nueva.Cliente;
+            if (cliente is null && nueva.ClienteNuevo)
+            {
+                var (creado, error) = await CrearClienteSinCuentaAsync();
+                if (creado is null) { aviso = Resultado.Error(error!); return; }
+                cliente = creado;
+            }
+            if (cliente is null) { aviso = Resultado.Error("Elige o registra al cliente."); return; }
+
+            var empleada = sesion!.EsAdmin ? (nueva.EmpleadaId == 0 ? (int?)null : nueva.EmpleadaId) : sesion.EmpleadaId;
+            var r = await Reservas.ReservarAsync(cliente.Id, nueva.ServicioId, empleada, nueva.Hora.Value, nueva.Notas, comoPersonal: true);
+            aviso = r.Ok ? Resultado.Exito("Cita creada.") : r;
+            if (r.Ok)
+            {
+                fecha = nueva.Fecha;
+                nueva = null;
+                await CargarDiaAsync();
+            }
+            else
+            {
+                await CargarHorasNueva();
+            }
+        }
+        finally
+        {
+            guardando = false;
+        }
+    }
+
+    private async Task<(ApplicationUser?, string?)> CrearClienteSinCuentaAsync()
+    {
+        var n = nueva!;
+        if (string.IsNullOrWhiteSpace(n.NuevoNombre) || string.IsNullOrWhiteSpace(n.NuevoTelefono))
+            return (null, "Nombre y teléfono son obligatorios.");
+
+        var correo = string.IsNullOrWhiteSpace(n.NuevoCorreo) ? $"cliente-{Guid.NewGuid():N}@sin-correo.local" : n.NuevoCorreo.Trim();
+        var usuario = new ApplicationUser
+        {
+            UserName = correo,
+            Email = correo,
+            Nombre = n.NuevoNombre.Trim(),
+            Apellidos = n.NuevoApellidos?.Trim() ?? "",
+            PhoneNumber = n.NuevoTelefono.Trim(),
+            CreadoEn = Reservas.Ahora,
+        };
+        var r = await UserManager.CreateAsync(usuario);
+        if (!r.Succeeded)
+            return (null, r.Errors.Any(e => e.Code is "DuplicateEmail" or "DuplicateUserName")
+                ? "Ya existe un cliente con ese correo; búscalo en la lista."
+                : string.Join(" ", r.Errors.Select(e => e.Description)));
+        await UserManager.AddToRoleAsync(usuario, Roles.Cliente);
+        return (usuario, null);
+    }
+
+    private static string MostrarCorreo(string? correo) =>
+        correo is null || correo.EndsWith("@sin-correo.local") ? "sin correo" : correo;
+}

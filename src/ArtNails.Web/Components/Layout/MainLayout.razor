@@ -1,0 +1,112 @@
+﻿@inherits LayoutComponentBase
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+
+<nav class="navbar navbar-expand-xl site-nav sticky-top">
+    <div class="container">
+        <a class="navbar-brand" href=""><i class="bi bi-flower1 me-1"></i>@negocio.Nombre</a>
+        <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#menuPrincipal" aria-controls="menuPrincipal" aria-expanded="false" aria-label="Abrir menú">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse" id="menuPrincipal">
+            <ul class="navbar-nav mx-auto gap-xl-2">
+                <li class="nav-item"><NavLink class="nav-link" href="" Match="NavLinkMatch.All">Inicio</NavLink></li>
+                <li class="nav-item"><NavLink class="nav-link" href="servicios">Servicios</NavLink></li>
+                <li class="nav-item"><NavLink class="nav-link" href="galeria">Galería</NavLink></li>
+                <li class="nav-item"><a class="nav-link" href="#contacto">Contacto</a></li>
+            </ul>
+            <ul class="navbar-nav align-items-xl-center gap-xl-2">
+                <AuthorizeView>
+                    <Authorized>
+                        <AuthorizeView Policy="Personal" Context="personal">
+                            <li class="nav-item"><a class="nav-link" href="admin"><i class="bi bi-speedometer2 me-1"></i>Panel</a></li>
+                        </AuthorizeView>
+                        <li class="nav-item"><NavLink class="nav-link" href="mis-citas"><i class="bi bi-calendar-heart me-1"></i>Mis citas</NavLink></li>
+                        <li class="nav-item dropdown">
+                            <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                <i class="bi bi-person-circle me-1"></i>@context.User.NombreVisible()
+                            </a>
+                            <ul class="dropdown-menu dropdown-menu-end">
+                                <li><a class="dropdown-item" href="Account/Manage">Mi cuenta</a></li>
+                                <li><hr class="dropdown-divider"></li>
+                                <li>
+                                    <form action="Account/Logout" method="post">
+                                        <AntiforgeryToken />
+                                        <input type="hidden" name="ReturnUrl" value="" />
+                                        <button type="submit" class="dropdown-item">Cerrar sesión</button>
+                                    </form>
+                                </li>
+                            </ul>
+                        </li>
+                    </Authorized>
+                    <NotAuthorized>
+                        <li class="nav-item"><a class="nav-link" href="Account/Login">Iniciar sesión</a></li>
+                    </NotAuthorized>
+                </AuthorizeView>
+                <li class="nav-item ms-xl-2"><a class="btn btn-primary" href="reservar"><i class="bi bi-calendar-plus me-1"></i>Reservar</a></li>
+            </ul>
+        </div>
+    </div>
+</nav>
+
+<main>
+    @Body
+</main>
+
+<footer class="site-footer pt-5 pb-4" id="contacto">
+    <div class="container">
+        <div class="row g-4">
+            <div class="col-md-5">
+                <div class="brand mb-2"><i class="bi bi-flower1 me-1"></i>@negocio.Nombre</div>
+                <p class="opacity-75 mb-0">@negocio.Eslogan</p>
+            </div>
+            <div class="col-md-4">
+                <h2 class="h6 text-uppercase opacity-75">Contacto</h2>
+                <ul class="list-unstyled mb-0">
+                    @if (!string.IsNullOrWhiteSpace(negocio.Direccion))
+                    {
+                        <li class="mb-1"><i class="bi bi-geo-alt me-2"></i>@negocio.Direccion</li>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(negocio.Telefono))
+                    {
+                        <li class="mb-1"><i class="bi bi-telephone me-2"></i><a href="tel:@negocio.Telefono">@negocio.Telefono</a></li>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(negocio.WhatsApp))
+                    {
+                        <li class="mb-1"><i class="bi bi-whatsapp me-2"></i><a href="https://wa.me/@SoloDigitos(negocio.WhatsApp)" target="_blank" rel="noopener">@negocio.WhatsApp</a></li>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(negocio.Email))
+                    {
+                        <li class="mb-1"><i class="bi bi-envelope me-2"></i><a href="mailto:@negocio.Email">@negocio.Email</a></li>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(negocio.Instagram))
+                    {
+                        <li class="mb-1"><i class="bi bi-instagram me-2"></i><a href="https://instagram.com/@negocio.Instagram.TrimStart('@')" target="_blank" rel="noopener">@negocio.Instagram</a></li>
+                    }
+                </ul>
+            </div>
+            <div class="col-md-3 text-md-end">
+                <a class="btn btn-primary" href="reservar">Reservar cita</a>
+            </div>
+        </div>
+        <hr class="border-secondary my-4" />
+        <p class="small opacity-50 mb-0">© @DateTime.Now.Year @negocio.Nombre. Todos los derechos reservados.</p>
+    </div>
+</footer>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Ocurrió un error inesperado.
+    <a href="." class="reload">Recargar</a>
+    <span class="dismiss">🗙</span>
+</div>
+
+@code {
+    private Negocio negocio = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        negocio = await ReservasService.ObtenerNegocioAsync(db);
+    }
+
+    private static string SoloDigitos(string s) => new(s.Where(char.IsDigit).ToArray());
+}

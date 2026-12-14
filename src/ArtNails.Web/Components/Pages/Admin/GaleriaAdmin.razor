@@ -1,0 +1,121 @@
+@page "/admin/galeria"
+@attribute [Authorize(Policy = "Admin")]
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject ArchivosService Archivos
+@inject ReservasService Reservas
+
+<PageTitle>Galería · Panel</PageTitle>
+
+<h1 class="h3 mb-4">Galería</h1>
+<Aviso @bind-Resultado="aviso" />
+
+<div class="card-soft p-4 mb-4">
+    <h2 class="h5">Subir fotos</h2>
+    <p class="small text-muted">JPG, PNG o WEBP de hasta 5 MB. Puedes elegir varias a la vez.</p>
+    <div class="row g-2 align-items-end">
+        <div class="col-md-4"><label class="form-label small">Título (opcional)</label><input class="form-control" maxlength="100" @bind="titulo" /></div>
+        <div class="col-md-5"><label class="form-label small">Descripción (opcional)</label><input class="form-control" maxlength="300" @bind="descripcion" /></div>
+        <div class="col-md-3">
+            <InputFile class="form-control" multiple accept=".jpg,.jpeg,.png,.webp" OnChange="Subir" disabled="@subiendo" />
+        </div>
+    </div>
+    @if (subiendo)
+    {
+        <div class="small text-muted mt-2"><div class="spinner-border spinner-border-sm me-2"></div>Subiendo…</div>
+    }
+</div>
+
+@if (fotos.Count == 0)
+{
+    <div class="card-soft p-5 text-center text-muted">Aún no hay fotos.</div>
+}
+else
+{
+    <div class="galeria-grid">
+        @foreach (var f in fotos)
+        {
+            <figure>
+                <img src="@f.Archivo" alt="@f.Titulo" loading="lazy" />
+                <figcaption>
+                    <input class="form-control form-control-sm mb-1" placeholder="Título" value="@f.Titulo" @onchange="e => Actualizar(f, e.Value?.ToString(), null, null)" />
+                    <div class="d-flex gap-1 align-items-center">
+                        <label class="small text-muted">Orden</label>
+                        <input type="number" class="form-control form-control-sm" style="width:5rem" value="@f.Orden" @onchange="e => Actualizar(f, null, null, int.TryParse(e.Value?.ToString(), out var o) ? o : null)" />
+                        @if (eliminandoId == f.Id)
+                        {
+                            <button class="btn btn-sm btn-danger ms-auto" @onclick="() => Eliminar(f)">Eliminar</button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-sm btn-link text-danger ms-auto" @onclick="() => eliminandoId = f.Id" aria-label="Eliminar"><i class="bi bi-trash"></i></button>
+                        }
+                    </div>
+                </figcaption>
+            </figure>
+        }
+    </div>
+}
+
+@code {
+    private List<FotoGaleria> fotos = [];
+    private string? titulo, descripcion;
+    private bool subiendo;
+    private int? eliminandoId;
+    private Resultado? aviso;
+
+    protected override async Task OnInitializedAsync() => await CargarAsync();
+
+    private async Task CargarAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        fotos = await db.Fotos.AsNoTracking().OrderBy(f => f.Orden).ThenByDescending(f => f.CreadaEn).ToListAsync();
+    }
+
+    private async Task Subir(InputFileChangeEventArgs e)
+    {
+        subiendo = true;
+        var errores = new List<string>();
+        var subidas = 0;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        foreach (var archivo in e.GetMultipleFiles(20))
+        {
+            try
+            {
+                var ruta = await Archivos.GuardarImagenAsync(archivo, "galeria");
+                db.Fotos.Add(new FotoGaleria { Archivo = ruta, Titulo = titulo?.Trim(), Descripcion = descripcion?.Trim(), CreadaEn = Reservas.Ahora });
+                subidas++;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException)
+            {
+                errores.Add($"{archivo.Name}: {ex.Message}");
+            }
+        }
+        await db.SaveChangesAsync();
+        subiendo = false;
+        titulo = descripcion = null;
+        aviso = errores.Count == 0 ? Resultado.Exito($"{subidas} foto(s) subida(s).") : Resultado.Error(string.Join(" ", errores));
+        await CargarAsync();
+    }
+
+    private async Task Actualizar(FotoGaleria f, string? nuevoTitulo, string? nuevaDescripcion, int? nuevoOrden)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var entidad = await db.Fotos.FindAsync(f.Id);
+        if (entidad is null) return;
+        if (nuevoTitulo is not null) entidad.Titulo = nuevoTitulo.Trim();
+        if (nuevaDescripcion is not null) entidad.Descripcion = nuevaDescripcion.Trim();
+        if (nuevoOrden is not null) entidad.Orden = nuevoOrden.Value;
+        await db.SaveChangesAsync();
+        await CargarAsync();
+    }
+
+    private async Task Eliminar(FotoGaleria f)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.Fotos.Where(x => x.Id == f.Id).ExecuteDeleteAsync();
+        Archivos.Eliminar(f.Archivo);
+        eliminandoId = null;
+        aviso = Resultado.Exito("Foto eliminada.");
+        await CargarAsync();
+    }
+}

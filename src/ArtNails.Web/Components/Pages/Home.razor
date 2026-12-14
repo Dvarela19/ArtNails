@@ -1,0 +1,179 @@
+﻿@page "/"
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+
+<PageTitle>@negocio.Nombre</PageTitle>
+
+<section class="hero">
+    <div class="container">
+        <div class="row align-items-center g-5">
+            <div class="col-lg-7">
+                <span class="hero-badge mb-3"><i class="bi bi-stars text-primary"></i>Reserva en línea en menos de un minuto</span>
+                <h1 class="mb-3">@negocio.Nombre</h1>
+                <p class="lead mb-4">@(negocio.Eslogan ?? "Manos y pies hermosos, con el cuidado que mereces.")</p>
+                <div class="d-flex flex-wrap gap-2">
+                    <a href="reservar" class="btn btn-primary btn-lg"><i class="bi bi-calendar-plus me-2"></i>Reservar cita</a>
+                    <a href="servicios" class="btn btn-outline-primary btn-lg">Ver servicios y precios</a>
+                </div>
+            </div>
+            <div class="col-lg-5 d-none d-lg-block">
+                <div class="hero-art">
+                    @if (fotos.Count > 0)
+                    {
+                        <img src="@fotos[0].Archivo" alt="@fotos[0].Titulo" />
+                    }
+                    else
+                    {
+                        <i class="bi bi-flower1"></i>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="section">
+    <div class="container">
+        <div class="section-title">
+            <div class="eyebrow">Lo que hacemos</div>
+            <h2>Nuestros servicios</h2>
+        </div>
+        <div class="row g-4">
+            @foreach (var cat in categorias)
+            {
+                <div class="col-md-6 col-lg-3">
+                    <div class="card-soft h-100 p-4">
+                        <h3 class="h5">@cat.Nombre</h3>
+                        <p class="text-muted small">@cat.Descripcion</p>
+                        @foreach (var s in cat.Servicios.Take(4))
+                        {
+                            <div class="servicio-item small">
+                                <span>@s.Nombre</span>
+                                <span class="precio">@Formato.Precio(s.Precio, negocio.Moneda)</span>
+                            </div>
+                        }
+                        @if (cat.Servicios.Count > 4)
+                        {
+                            <a href="servicios" class="small d-inline-block mt-2">+@(cat.Servicios.Count - 4) más</a>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</section>
+
+@if (empleadas.Count > 0)
+{
+    <section class="section bg-blush">
+        <div class="container">
+            <div class="section-title">
+                <div class="eyebrow">Nuestro equipo</div>
+                <h2>Manos expertas</h2>
+            </div>
+            <div class="row g-4 justify-content-center">
+                @foreach (var e in empleadas)
+                {
+                    <div class="col-sm-6 col-lg-3">
+                        <div class="card-soft text-center p-4 h-100">
+                            @if (string.IsNullOrEmpty(e.Foto))
+                            {
+                                <div class="avatar mb-3">@Formato.Iniciales(e.Nombre)</div>
+                            }
+                            else
+                            {
+                                <img class="avatar mb-3" src="@e.Foto" alt="@e.Nombre" />
+                            }
+                            <h3 class="h5 mb-1">@e.Nombre</h3>
+                            <p class="text-muted small">@e.Descripcion</p>
+                            <a href="reservar?empleada=@e.Id" class="btn btn-sm btn-outline-primary">Reservar con @e.Nombre</a>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    </section>
+}
+
+<section class="section">
+    <div class="container">
+        <div class="row g-5 align-items-start">
+            <div class="col-lg-5">
+                <div class="eyebrow text-primary text-uppercase small fw-semibold">Visítanos</div>
+                <h2 class="mb-4">Horario</h2>
+                <div class="card-soft p-4">
+                    @foreach (var (dia, texto) in horario)
+                    {
+                        <div class="servicio-item">
+                            <span>@Formato.NombreDia(dia)</span>
+                            <span class="@(texto == "Cerrado" ? "text-muted" : "fw-semibold")">@texto</span>
+                        </div>
+                    }
+                </div>
+            </div>
+            <div class="col-lg-7">
+                <div class="d-flex justify-content-between align-items-end mb-4">
+                    <div>
+                        <div class="eyebrow text-primary text-uppercase small fw-semibold">Inspiración</div>
+                        <h2 class="mb-0">Galería</h2>
+                    </div>
+                    <a href="galeria">Ver todo <i class="bi bi-arrow-right"></i></a>
+                </div>
+                @if (fotos.Count == 0)
+                {
+                    <div class="card-soft p-5 text-center text-muted">
+                        <i class="bi bi-images fs-1"></i>
+                        <p class="mb-0 mt-2">Muy pronto compartiremos nuestros trabajos.</p>
+                    </div>
+                }
+                else
+                {
+                    <div class="galeria-grid">
+                        @foreach (var f in fotos)
+                        {
+                            <figure><img src="@f.Archivo" alt="@f.Titulo" loading="lazy" /></figure>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="section bg-blush text-center">
+    <div class="container">
+        <h2 class="mb-3">¿Lista para consentirte?</h2>
+        <p class="text-muted mb-4">Elige tu servicio, tu especialista y la hora que mejor te quede.</p>
+        <a href="reservar" class="btn btn-primary btn-lg">Reservar ahora</a>
+    </div>
+</section>
+
+@code {
+    private Negocio negocio = new();
+    private List<Categoria> categorias = [];
+    private List<Empleada> empleadas = [];
+    private List<FotoGaleria> fotos = [];
+    private List<(DayOfWeek, string)> horario = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        negocio = await ReservasService.ObtenerNegocioAsync(db);
+
+        categorias = await db.Categorias.AsNoTracking()
+            .Where(c => c.Activa)
+            .OrderBy(c => c.Orden).ThenBy(c => c.Nombre)
+            .Include(c => c.Servicios.Where(s => s.Activo).OrderBy(s => s.Orden))
+            .ToListAsync();
+        categorias.RemoveAll(c => c.Servicios.Count == 0);
+
+        empleadas = await db.Empleadas.AsNoTracking().Where(e => e.Activa).OrderBy(e => e.Orden).ThenBy(e => e.Nombre).ToListAsync();
+        fotos = await db.Fotos.AsNoTracking().OrderBy(f => f.Orden).ThenByDescending(f => f.CreadaEn).Take(6).ToListAsync();
+
+        var turnos = await db.Horarios.AsNoTracking().Where(h => h.Empleada!.Activa).ToListAsync();
+        horario = [.. Formato.Semana.Select(d =>
+        {
+            var delDia = turnos.Where(t => t.Dia == d).ToList();
+            return (d, delDia.Count == 0 ? "Cerrado" : $"{Formato.Hora(delDia.Min(t => t.Inicio))} – {Formato.Hora(delDia.Max(t => t.Fin))}");
+        })];
+    }
+}

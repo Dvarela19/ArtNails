@@ -1,0 +1,149 @@
+@page "/admin/citas"
+@implements IAsyncDisposable
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject ReservasService Reservas
+
+<PageTitle>Citas · Panel</PageTitle>
+
+<h1 class="h3 mb-4">Citas</h1>
+<Aviso @bind-Resultado="aviso" />
+
+<div class="card-soft p-3 mb-3">
+    <div class="row g-2 align-items-end">
+        <div class="col-sm-6 col-lg-2">
+            <label class="form-label small">Desde</label>
+            <input type="date" class="form-control form-control-sm" @bind="desde" @bind:after="Refrescar" />
+        </div>
+        <div class="col-sm-6 col-lg-2">
+            <label class="form-label small">Hasta</label>
+            <input type="date" class="form-control form-control-sm" @bind="hasta" @bind:after="Refrescar" />
+        </div>
+        @if (sesion?.EsAdmin == true)
+        {
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label small">Especialista</label>
+                <select class="form-select form-select-sm" @bind="empleadaId" @bind:after="Refrescar">
+                    <option value="0">Todas</option>
+                    @foreach (var e in empleadas)
+                    {
+                        <option value="@e.Id">@e.Nombre</option>
+                    }
+                </select>
+            </div>
+        }
+        <div class="col-sm-6 col-lg-2">
+            <label class="form-label small">Estado</label>
+            <select class="form-select form-select-sm" @bind="estado" @bind:after="Refrescar">
+                <option value="">Todos</option>
+                @foreach (var e in Enum.GetValues<EstadoCita>())
+                {
+                    <option value="@e">@Formato.NombreEstado(e)</option>
+                }
+            </select>
+        </div>
+        <div class="col-lg-4">
+            <label class="form-label small">Cliente</label>
+            <input class="form-control form-control-sm" placeholder="Nombre, correo o teléfono" @bind="texto" @bind:event="oninput" @bind:after="Refrescar" />
+        </div>
+    </div>
+</div>
+
+<div class="card-soft p-3">
+    <div class="d-flex justify-content-between small text-muted mb-2">
+        <span>@total citas · @Formato.Precio(totalPrecio, negocio.Moneda) (sin canceladas)</span>
+    </div>
+    <div class="table-responsive">
+        <QuickGrid Items="consulta" Pagination="paginacion" Class="quickgrid">
+            <PropertyColumn Title="Fecha" Property="c => c.Inicio" Format="dd/MM/yyyy HH:mm" Sortable="true" InitialSortDirection="SortDirection.Descending" IsDefaultSortColumn="true" />
+            <TemplateColumn Title="Cliente">
+                <div class="fw-semibold">@context.Cliente?.NombreCompleto</div>
+                <div class="small text-muted">@context.Cliente?.PhoneNumber</div>
+            </TemplateColumn>
+            <PropertyColumn Title="Servicio" Property="c => c.Servicio!.Nombre" Sortable="true" />
+            <PropertyColumn Title="Especialista" Property="c => c.Empleada!.Nombre" Sortable="true" />
+            <TemplateColumn Title="Precio" SortBy="GridSort<Cita>.ByAscending(c => c.Precio)">@Formato.Precio(context.Precio, negocio.Moneda)</TemplateColumn>
+            <TemplateColumn Title="Estado">
+                <select class="form-select form-select-sm" style="min-width:130px" value="@context.Estado" @onchange="e => CambiarEstado(context, e)">
+                    @foreach (var e in Enum.GetValues<EstadoCita>())
+                    {
+                        <option value="@e">@Formato.NombreEstado(e)</option>
+                    }
+                </select>
+            </TemplateColumn>
+        </QuickGrid>
+    </div>
+    <Paginator State="paginacion" />
+</div>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+    [SupplyParameterFromQuery(Name = "cliente")] private string? QCliente { get; set; }
+
+    private ApplicationDbContext? db;
+    private SesionPersonal? sesion;
+    private Negocio negocio = new();
+    private List<Empleada> empleadas = [];
+    private PaginationState paginacion = new() { ItemsPerPage = 20 };
+    private IQueryable<Cita>? consulta;
+    private DateOnly? desde, hasta;
+    private int empleadaId;
+    private string estado = "";
+    private string? texto;
+    private int total;
+    private decimal totalPrecio;
+    private Resultado? aviso;
+
+    protected override async Task OnInitializedAsync()
+    {
+        sesion = await SesionPersonal.ObtenerAsync(AuthState, DbFactory);
+        db = await DbFactory.CreateDbContextAsync();
+        negocio = await ReservasService.ObtenerNegocioAsync(db);
+        empleadas = await db.Empleadas.AsNoTracking().OrderBy(e => e.Orden).ToListAsync();
+        if (QCliente is null) desde = DateOnly.FromDateTime(Reservas.Ahora).AddDays(-30);
+        await Refrescar();
+    }
+
+    private async Task Refrescar()
+    {
+        if (db is null || sesion is null) return;
+        consulta = Construir(db);
+        await using (var dbConteo = await DbFactory.CreateDbContextAsync())
+        {
+            var q = Construir(dbConteo);
+            total = await q.CountAsync();
+            totalPrecio = await q.Where(c => c.Estado != EstadoCita.Cancelada).SumAsync(c => (decimal?)c.Precio) ?? 0;
+        }
+        await paginacion.SetCurrentPageIndexAsync(0);
+    }
+
+    private IQueryable<Cita> Construir(ApplicationDbContext ctx)
+    {
+        var q = ctx.Citas.AsNoTracking().Include(c => c.Cliente).Include(c => c.Servicio).Include(c => c.Empleada).AsQueryable();
+
+        if (sesion!.FiltroEmpleada is int propia) q = q.Where(c => c.EmpleadaId == propia);
+        else if (empleadaId != 0) q = q.Where(c => c.EmpleadaId == empleadaId);
+        if (!string.IsNullOrEmpty(QCliente)) q = q.Where(c => c.ClienteId == QCliente);
+        if (desde is DateOnly d) { var x = d.ToDateTime(TimeOnly.MinValue); q = q.Where(c => c.Inicio >= x); }
+        if (hasta is DateOnly h) { var x = h.AddDays(1).ToDateTime(TimeOnly.MinValue); q = q.Where(c => c.Inicio < x); }
+        if (Enum.TryParse<EstadoCita>(estado, out var est)) q = q.Where(c => c.Estado == est);
+        if (!string.IsNullOrWhiteSpace(texto))
+        {
+            var t = texto.Trim();
+            q = q.Where(c => c.Cliente!.Nombre.Contains(t) || c.Cliente.Apellidos.Contains(t) || c.Cliente.Email!.Contains(t) || c.Cliente.PhoneNumber!.Contains(t));
+        }
+
+        return q;
+    }
+
+    private async Task CambiarEstado(Cita c, ChangeEventArgs e)
+    {
+        if (!Enum.TryParse<EstadoCita>(e.Value?.ToString(), out var nuevo) || nuevo == c.Estado) return;
+        aviso = await Reservas.CambiarEstadoAsync(c.Id, nuevo, sesion!.FiltroEmpleada);
+        await Refrescar();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (db is not null) await db.DisposeAsync();
+    }
+}

@@ -1,0 +1,137 @@
+﻿@page "/Account/Register"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using ArtNails.Web.Data
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject ILogger<Register> Logger
+@inject NavigationManager NavigationManager
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Crear cuenta</PageTitle>
+
+<div class="auth-card">
+    <h1 class="h3 mb-1">Crea tu cuenta</h1>
+    <p class="text-muted mb-4">Así podrás reservar en segundos y llevar el control de tus citas.</p>
+
+    <StatusMessage Message="@Message" />
+    <EditForm Model="Input" method="post" OnValidSubmit="RegisterUser" FormName="register">
+        <DataAnnotationsValidator />
+        <div class="row g-2">
+            <div class="col-sm-6 form-floating mb-3">
+                <InputText @bind-Value="Input.Nombre" id="Input.Nombre" class="form-control" autocomplete="given-name" placeholder="Nombre" />
+                <label for="Input.Nombre">Nombre</label>
+                <ValidationMessage For="() => Input.Nombre" class="text-danger" />
+            </div>
+            <div class="col-sm-6 form-floating mb-3">
+                <InputText @bind-Value="Input.Apellidos" id="Input.Apellidos" class="form-control" autocomplete="family-name" placeholder="Apellidos" />
+                <label for="Input.Apellidos">Apellidos</label>
+                <ValidationMessage For="() => Input.Apellidos" class="text-danger" />
+            </div>
+        </div>
+        <div class="form-floating mb-3">
+            <InputText @bind-Value="Input.Telefono" id="Input.Telefono" class="form-control" autocomplete="tel" placeholder="Teléfono" />
+            <label for="Input.Telefono">Teléfono</label>
+            <ValidationMessage For="() => Input.Telefono" class="text-danger" />
+        </div>
+        <div class="form-floating mb-3">
+            <InputText @bind-Value="Input.Email" id="Input.Email" class="form-control" autocomplete="username" placeholder="correo@ejemplo.com" />
+            <label for="Input.Email">Correo electrónico</label>
+            <ValidationMessage For="() => Input.Email" class="text-danger" />
+        </div>
+        <div class="form-floating mb-3">
+            <InputText type="password" @bind-Value="Input.Password" id="Input.Password" class="form-control" autocomplete="new-password" placeholder="contraseña" />
+            <label for="Input.Password">Contraseña (mínimo 8 caracteres)</label>
+            <ValidationMessage For="() => Input.Password" class="text-danger" />
+        </div>
+        <div class="form-floating mb-3">
+            <InputText type="password" @bind-Value="Input.ConfirmPassword" id="Input.ConfirmPassword" class="form-control" autocomplete="new-password" placeholder="contraseña" />
+            <label for="Input.ConfirmPassword">Confirmar contraseña</label>
+            <ValidationMessage For="() => Input.ConfirmPassword" class="text-danger" />
+        </div>
+        <button type="submit" class="w-100 btn btn-lg btn-primary">Crear cuenta</button>
+    </EditForm>
+
+    <p class="text-center mt-4 mb-0">
+        ¿Ya tienes cuenta?
+        <a href="@(NavigationManager.GetUriWithQueryParameters("Account/Login", new Dictionary<string, object?> { ["ReturnUrl"] = ReturnUrl }))">Inicia sesión</a>
+    </p>
+</div>
+
+@code {
+    private IEnumerable<IdentityError>? identityErrors;
+
+    [SupplyParameterFromForm]
+    private InputModel Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    private string? Message => identityErrors is null ? null : $"Error: {string.Join(" ", identityErrors.Select(e => Traducir(e)))}";
+
+    protected override void OnInitialized()
+    {
+        Input ??= new();
+    }
+
+    public async Task RegisterUser(EditContext editContext)
+    {
+        var user = new ApplicationUser
+        {
+            UserName = Input.Email.Trim(),
+            Email = Input.Email.Trim(),
+            Nombre = Input.Nombre.Trim(),
+            Apellidos = Input.Apellidos.Trim(),
+            PhoneNumber = Input.Telefono.Trim(),
+        };
+
+        var result = await UserManager.CreateAsync(user, Input.Password);
+        if (!result.Succeeded)
+        {
+            identityErrors = result.Errors;
+            return;
+        }
+
+        await UserManager.AddToRoleAsync(user, Roles.Cliente);
+        Logger.LogInformation("Nueva cuenta de cliente creada.");
+
+        await SignInManager.SignInAsync(user, isPersistent: false);
+        RedirectManager.RedirectTo(string.IsNullOrEmpty(ReturnUrl) ? "mis-citas" : ReturnUrl);
+    }
+
+    private static string Traducir(IdentityError e) => e.Code switch
+    {
+        "DuplicateUserName" or "DuplicateEmail" => "Ya existe una cuenta con ese correo.",
+        "PasswordTooShort" => "La contraseña es muy corta.",
+        "PasswordRequiresDigit" => "La contraseña debe tener al menos un número.",
+        "PasswordRequiresLower" => "La contraseña debe tener al menos una minúscula.",
+        "PasswordRequiresUpper" => "La contraseña debe tener al menos una mayúscula.",
+        _ => e.Description,
+    };
+
+    private sealed class InputModel
+    {
+        [Required(ErrorMessage = "Ingresa tu nombre."), StringLength(80)]
+        public string Nombre { get; set; } = "";
+
+        [Required(ErrorMessage = "Ingresa tus apellidos."), StringLength(120)]
+        public string Apellidos { get; set; } = "";
+
+        [Required(ErrorMessage = "Ingresa tu teléfono."), Phone(ErrorMessage = "Teléfono no válido."), StringLength(30)]
+        public string Telefono { get; set; } = "";
+
+        [Required(ErrorMessage = "Ingresa tu correo."), EmailAddress(ErrorMessage = "Correo no válido.")]
+        public string Email { get; set; } = "";
+
+        [Required(ErrorMessage = "Ingresa una contraseña.")]
+        [StringLength(100, ErrorMessage = "La contraseña debe tener entre {2} y {1} caracteres.", MinimumLength = 8)]
+        [DataType(DataType.Password)]
+        public string Password { get; set; } = "";
+
+        [DataType(DataType.Password)]
+        [Compare("Password", ErrorMessage = "Las contraseñas no coinciden.")]
+        public string ConfirmPassword { get; set; } = "";
+    }
+}

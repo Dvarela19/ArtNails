@@ -1,0 +1,32 @@
+@implements IDisposable
+
+@if (Resultado is not null)
+{
+    <div class="toast-flotante alert @(Resultado.Ok ? "alert-success" : "alert-danger") shadow d-flex align-items-start gap-2" role="status">
+        <i class="bi @(Resultado.Ok ? "bi-check-circle" : "bi-exclamation-triangle") mt-1"></i>
+        <div class="flex-grow-1">@Resultado.Mensaje</div>
+        <button type="button" class="btn-close" aria-label="Cerrar" @onclick="Cerrar"></button>
+    </div>
+}
+
+@code {
+    private CancellationTokenSource? cts;
+
+    [Parameter] public Resultado? Resultado { get; set; }
+    [Parameter] public EventCallback<Resultado?> ResultadoChanged { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        cts?.Cancel();
+        if (Resultado is { Ok: true })
+        {
+            cts = new CancellationTokenSource();
+            var token = cts.Token;
+            _ = Task.Delay(3500, token).ContinueWith(t => { if (!t.IsCanceled) InvokeAsync(Cerrar); }, TaskScheduler.Default);
+        }
+    }
+
+    private async Task Cerrar() => await ResultadoChanged.InvokeAsync(null);
+
+    public void Dispose() => cts?.Cancel();
+}

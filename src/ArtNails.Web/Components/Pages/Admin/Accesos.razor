@@ -1,0 +1,112 @@
+@page "/admin/usuarios"
+@attribute [Authorize(Policy = "Admin")]
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Identity
+@inject UserManager<ApplicationUser> UserManager
+
+<PageTitle>Accesos · Panel</PageTitle>
+
+<h1 class="h3 mb-1">Accesos</h1>
+<p class="text-muted mb-4">Quién puede entrar al panel. Las empleadas se gestionan desde “Empleadas y horarios”.</p>
+
+<Aviso @bind-Resultado="aviso" />
+
+<div class="row g-4">
+    <div class="col-lg-7">
+        <div class="card-soft p-4">
+            <h2 class="h5 mb-3">Administradores</h2>
+            <table class="table table-soft mb-0">
+                <tbody>
+                    @foreach (var u in admins)
+                    {
+                        <tr>
+                            <td><div class="fw-semibold">@u.NombreCompleto</div><div class="small text-muted">@u.Email</div></td>
+                            <td class="text-end">
+                                @if (u.Id == miId)
+                                {
+                                    <span class="badge bg-light text-dark">Tú</span>
+                                }
+                                else
+                                {
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => QuitarAdmin(u)">Quitar</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="card-soft p-4 mt-4">
+            <h2 class="h5 mb-3">Empleadas con acceso</h2>
+            @if (empleadas.Count == 0)
+            {
+                <p class="text-muted small mb-0">Ninguna. Puedes darles acceso desde “Empleadas y horarios”.</p>
+            }
+            @foreach (var u in empleadas)
+            {
+                <div class="py-1"><span class="fw-semibold">@u.NombreCompleto</span> <span class="small text-muted">@u.Email</span></div>
+            }
+        </div>
+    </div>
+    <div class="col-lg-5">
+        <div class="card-soft p-4">
+            <h2 class="h5 mb-3">Agregar administrador</h2>
+            <p class="small text-muted">Si la persona ya tiene cuenta, basta con su correo. Si no, escribe también una contraseña para crearla.</p>
+            <input type="email" class="form-control mb-2" placeholder="Correo" @bind="correo" />
+            <input type="text" class="form-control mb-2" autocomplete="off" placeholder="Contraseña (solo para cuenta nueva)" @bind="clave" />
+            <input class="form-control mb-3" placeholder="Nombre (solo para cuenta nueva)" @bind="nombre" />
+            <button class="btn btn-primary w-100" @onclick="AgregarAdmin">Dar acceso de administrador</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private string? miId;
+    private IList<ApplicationUser> admins = [];
+    private IList<ApplicationUser> empleadas = [];
+    private string? correo, clave, nombre;
+    private Resultado? aviso;
+
+    protected override async Task OnInitializedAsync()
+    {
+        miId = (await AuthState).User.FindFirstValue(ClaimTypes.NameIdentifier);
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        admins = await UserManager.GetUsersInRoleAsync(Roles.Admin);
+        empleadas = await UserManager.GetUsersInRoleAsync(Roles.Empleada);
+    }
+
+    private async Task AgregarAdmin()
+    {
+        var email = correo?.Trim();
+        if (string.IsNullOrEmpty(email)) { aviso = Resultado.Error("Escribe un correo."); return; }
+
+        var usuario = await UserManager.FindByEmailAsync(email);
+        if (usuario is null)
+        {
+            if (string.IsNullOrEmpty(clave)) { aviso = Resultado.Error("No existe esa cuenta: escribe una contraseña para crearla."); return; }
+            usuario = new ApplicationUser { UserName = email, Email = email, EmailConfirmed = true, Nombre = nombre?.Trim() ?? "" };
+            var r = await UserManager.CreateAsync(usuario, clave);
+            if (!r.Succeeded) { aviso = Resultado.Error(string.Join(" ", r.Errors.Select(e => e.Description))); return; }
+        }
+        if (!await UserManager.IsInRoleAsync(usuario, Roles.Admin)) await UserManager.AddToRoleAsync(usuario, Roles.Admin);
+        correo = clave = nombre = null;
+        aviso = Resultado.Exito($"{usuario.Email} ahora es administrador.");
+        await CargarAsync();
+    }
+
+    private async Task QuitarAdmin(ApplicationUser u)
+    {
+        if (u.Id == miId) return;
+        await UserManager.RemoveFromRoleAsync(u, Roles.Admin);
+        await UserManager.UpdateSecurityStampAsync(u);
+        aviso = Resultado.Exito($"{u.Email} ya no es administrador.");
+        await CargarAsync();
+    }
+}

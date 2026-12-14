@@ -1,0 +1,108 @@
+@page "/Account/Manage"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using ArtNails.Web.Data
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Mi perfil</PageTitle>
+
+<h3>Mi perfil</h3>
+<StatusMessage />
+
+<div class="row">
+    <div class="col-xl-8">
+        <EditForm Model="Input" FormName="profile" OnValidSubmit="OnValidSubmitAsync" method="post">
+            <DataAnnotationsValidator />
+            <div class="form-floating mb-3">
+                <input type="text" value="@email" id="email" class="form-control" disabled />
+                <label for="email">Correo electrónico</label>
+            </div>
+            <div class="row g-2">
+                <div class="col-sm-6 form-floating mb-3">
+                    <InputText @bind-Value="Input.Nombre" id="Input.Nombre" class="form-control" placeholder="Nombre" />
+                    <label for="Input.Nombre">Nombre</label>
+                    <ValidationMessage For="() => Input.Nombre" class="text-danger" />
+                </div>
+                <div class="col-sm-6 form-floating mb-3">
+                    <InputText @bind-Value="Input.Apellidos" id="Input.Apellidos" class="form-control" placeholder="Apellidos" />
+                    <label for="Input.Apellidos">Apellidos</label>
+                    <ValidationMessage For="() => Input.Apellidos" class="text-danger" />
+                </div>
+            </div>
+            <div class="form-floating mb-3">
+                <InputText @bind-Value="Input.Telefono" id="Input.Telefono" class="form-control" placeholder="Teléfono" />
+                <label for="Input.Telefono">Teléfono</label>
+                <ValidationMessage For="() => Input.Telefono" class="text-danger" />
+            </div>
+            <button type="submit" class="btn btn-lg btn-primary">Guardar cambios</button>
+        </EditForm>
+    </div>
+</div>
+
+@code {
+    private ApplicationUser? user;
+    private string? email;
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm]
+    private InputModel Input { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+        user = await UserManager.GetUserAsync(HttpContext.User);
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        email = user.Email;
+        if (HttpMethods.IsGet(HttpContext.Request.Method))
+        {
+            Input.Nombre = user.Nombre;
+            Input.Apellidos = user.Apellidos;
+            Input.Telefono = user.PhoneNumber;
+        }
+    }
+
+    private async Task OnValidSubmitAsync()
+    {
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        user.Nombre = Input.Nombre.Trim();
+        user.Apellidos = Input.Apellidos.Trim();
+        user.PhoneNumber = Input.Telefono?.Trim();
+        var resultado = await UserManager.UpdateAsync(user);
+        if (!resultado.Succeeded)
+        {
+            RedirectManager.RedirectToCurrentPageWithStatus("Error: no se pudo guardar el perfil.", HttpContext);
+            return;
+        }
+
+        await SignInManager.RefreshSignInAsync(user);
+        RedirectManager.RedirectToCurrentPageWithStatus("Tu perfil fue actualizado.", HttpContext);
+    }
+
+    private sealed class InputModel
+    {
+        [Required(ErrorMessage = "Ingresa tu nombre."), StringLength(80)]
+        public string Nombre { get; set; } = "";
+
+        [Required(ErrorMessage = "Ingresa tus apellidos."), StringLength(120)]
+        public string Apellidos { get; set; } = "";
+
+        [Phone(ErrorMessage = "Teléfono no válido."), StringLength(30)]
+        public string? Telefono { get; set; }
+    }
+}

@@ -1,0 +1,18 @@
+﻿@inherits LayoutComponentBase
+@layout ArtNails.Web.Components.Layout.MainLayout
+
+<div class="container py-5">
+    <h1 class="h2 mb-4">Mi cuenta</h1>
+    <div class="row g-4">
+        <div class="col-lg-3">
+            <div class="card card-soft p-2">
+                <ManageNavMenu />
+            </div>
+        </div>
+        <div class="col-lg-9">
+            <div class="card card-soft p-4">
+                @Body
+            </div>
+        </div>
+    </div>
+</div>
